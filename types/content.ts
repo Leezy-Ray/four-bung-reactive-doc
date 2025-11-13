@@ -26,6 +26,11 @@ export type ChartEmbed = {
     yAxisMax?: number;
     width?: string;
     height?: string;
+    // 位置和大小（用于拖拽和调整大小）
+    position?: {
+      x?: number;
+      y?: number;
+    };
     [key: string]: any;
   };
 };

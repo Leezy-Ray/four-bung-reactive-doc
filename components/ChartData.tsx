@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import  { useState, useEffect, useRef, useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
 
 interface ChartData {
@@ -27,17 +27,6 @@ interface ChartDataProps {
   endYear?: string;
   yAxisMin?: number;
   yAxisMax?: number;
-  width?: string;
-  height?: string;
-  onConfigChange?: (config: {
-    metricId: number;
-    startYear?: string;
-    endYear?: string;
-    yAxisMin?: number;
-    yAxisMax?: number;
-    width?: string;
-    height?: string;
-  }) => void;
   editable?: boolean; // 是否可编辑参数
 }
 
@@ -47,10 +36,7 @@ export default function ChartDataComponent({
   endYear = '2025',
   yAxisMin,
   yAxisMax,
-  width = '100%',
-  height = '600px',
-  onConfigChange,
-  editable = false
+  editable = false,
 }: ChartDataProps) {
   const [metrics, setMetrics] = useState<Metric[]>([]);
   const [selectedMetricId, setSelectedMetricId] = useState<string>(metricId.toString());
@@ -307,21 +293,8 @@ export default function ChartDataComponent({
     };
   }, [chartData, localYAxisMin, localYAxisMax, metricName, localStartYear, localEndYear]);
 
-  // 保存配置
-  const handleSaveConfig = () => {
-    if (onConfigChange) {
-      onConfigChange({
-        metricId: parseInt(selectedMetricId),
-        startYear: localStartYear,
-        endYear: localEndYear,
-        yAxisMin: localYAxisMin ? parseFloat(localYAxisMin) : undefined,
-        yAxisMax: localYAxisMax ? parseFloat(localYAxisMax) : undefined,
-        width,
-        height
-      });
-    }
-    setShowConfig(false);
-  };
+  // 保存配置（在 MultiColumnLayout 中不需要，因为图表是独立的 Blot）
+  // 配置更改会通过 ChartData 组件内部状态管理
 
   if (loading && !chartData) {
     return (
@@ -340,7 +313,7 @@ export default function ChartDataComponent({
   }
 
   return (
-    <div className="relative" style={{ width, height: editable ? 'auto' : height }}>
+    <div className="relative" style={{ width: '100%', height: 'auto' }}>
       {editable && (
         <div className="mb-2 flex justify-end">
           <button
@@ -432,7 +405,10 @@ export default function ChartDataComponent({
               取消
             </button>
             <button
-              onClick={handleSaveConfig}
+              onClick={() => {
+                // 配置更改会通过组件内部状态自动保存
+                setShowConfig(false);
+              }}
               className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded text-sm"
             >
               保存
@@ -446,7 +422,7 @@ export default function ChartDataComponent({
           <ReactECharts 
             option={chartOption} 
             notMerge={true}
-            style={{ height: height || '600px', width: '100%' }} 
+            style={{ height: '600px', width: '100%' }} 
           />
         </div>
       )}

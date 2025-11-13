@@ -701,6 +701,13 @@ export default function EditorLayout({
             ) : (
               <EditorProvider 
                 content={selectedItem?.content || null} 
+                documentPath={
+                  selectedItem && selectedDirectory
+                    ? `${selectedDirectory.title}/${selectedItem.title}`
+                    : selectedItem
+                      ? selectedItem.title
+                      : undefined
+                }
                 onSave={(content: ContentDelta) => {
                   // 更新选中文档的内容
                   if (selectedItem && !selectedItem.isDirectory) {
