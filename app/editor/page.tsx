@@ -1,8 +1,9 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import RichTextEditor from '../../components/RichTextEditor';
+import SaveNotification from '../../components/SaveNotification';
 import { useEditor } from './context';
 import type { ContentDelta } from '@/types/content';
 import { emptyDelta } from '@/types/content';
@@ -20,6 +21,11 @@ export default function EditorPage() {
   const { content, onSave, editorRef: contextEditorRef, documentPath } = useEditor();
   const localEditorRef = useRef<RichTextEditorHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [notification, setNotification] = useState<{ show: boolean; success: boolean; message: string }>({
+    show: false,
+    success: false,
+    message: '',
+  });
 
   // 将 localEditorRef 同步到 context 的 editorRef
   useEffect(() => {
@@ -79,11 +85,45 @@ export default function EditorPage() {
     }
   }, [localEditorRef, documentPath, onSave]);
 
-  // 获取内容的函数（保留原有功能）
-  const handleSave = () => {
-    if (localEditorRef.current && typeof localEditorRef.current.getContent === 'function' && onSave) {
+  // 获取内容的函数（保存到数据库）
+  const handleSave = async () => {
+    if (!localEditorRef.current || typeof localEditorRef.current.getContent !== 'function') {
+      setNotification({
+        show: true,
+        success: false,
+        message: '编辑器未初始化，无法保存',
+      });
+      return;
+    }
+
+    if (!onSave) {
+      setNotification({
+        show: true,
+        success: false,
+        message: '保存回调未配置',
+      });
+      return;
+    }
+
+    try {
       const currentContent: ContentDelta = localEditorRef.current.getContent();
-      onSave(currentContent);
+      
+      // 调用 onSave，它现在是异步的并会保存到数据库
+      await onSave(currentContent);
+      
+      // 显示成功通知
+      setNotification({
+        show: true,
+        success: true,
+        message: `文档已成功保存到数据库\n路径：${documentPath || '未命名文档'}`,
+      });
+    } catch (error: any) {
+      // 显示失败通知
+      setNotification({
+        show: true,
+        success: false,
+        message: `保存失败：${error?.message || '未知错误'}\n请检查网络连接或联系管理员`,
+      });
     }
   };
 
@@ -142,7 +182,14 @@ export default function EditorPage() {
   }, [localEditorRef, onSave]);
 
   return (
-    <div style={{ height: '100%', minHeight: '400px' }} className="h-full flex flex-col">
+    <>
+      <SaveNotification
+        show={notification.show}
+        success={notification.success}
+        message={notification.message}
+        onClose={() => setNotification({ ...notification, show: false })}
+      />
+      <div style={{ height: '100%', minHeight: '400px' }} className="h-full flex flex-col">
       <div className="flex-1 border rounded-lg overflow-hidden">
         <RichTextEditor 
           ref={(element) => {
@@ -172,7 +219,7 @@ export default function EditorPage() {
         </button>
         <button 
           onClick={handleSave}
-          className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md text-sm"
+          className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md text-sm cursor-pointer transition-colors"
         >
           保存文档
         </button>
@@ -184,5 +231,6 @@ export default function EditorPage() {
         </button>
       </div>
     </div>
+    </>
   );
 }

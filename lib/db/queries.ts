@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { asc, eq, and, inArray, gte, lte } from "drizzle-orm";
+import { asc, eq, and, inArray, gte, lte, isNull, desc } from "drizzle-orm";
 import {
   futureData,
   factorNames,
@@ -13,7 +13,19 @@ import {
   FactorValue,
   NewFactorValue,
   FutureMetricName,
-  NewFutureMetricName
+  NewFutureMetricName,
+  documents,
+  resources,
+  documentResources,
+  nodes,
+  Document,
+  NewDocument,
+  Resource,
+  NewResource,
+  DocumentResource,
+  NewDocumentResource,
+  Node,
+  NewNode
 } from "@/lib/db/schema";
 import dotenv from "dotenv";
 import { SQL } from "drizzle-orm";
@@ -223,4 +235,139 @@ export async function updateFutureMetricName(id: number, data: Partial<NewFuture
 
 export async function deleteFutureMetricName(id: number) {
   return await db.delete(futureMetricName).where(eq(futureMetricName.id, id)).returning();
+}
+
+// ========== 文档系统查询函数 ==========
+
+// 文档操作
+export async function getDocumentById(id: number) {
+  return await db.select().from(documents).where(eq(documents.id, id)).limit(1);
+}
+
+export async function createDocument(data: NewDocument) {
+  return await db.insert(documents).values(data).returning();
+}
+
+export async function updateDocument(id: number, data: Partial<NewDocument>) {
+  return await db.update(documents).set({ ...data, updatedAt: new Date() }).where(eq(documents.id, id)).returning();
+}
+
+export async function deleteDocument(id: number) {
+  return await db.delete(documents).where(eq(documents.id, id)).returning();
+}
+
+// 节点操作
+export async function getNodeById(id: number) {
+  const result = await db
+    .select({
+      node: nodes,
+      document: documents,
+    })
+    .from(nodes)
+    .leftJoin(documents, eq(nodes.documentId, documents.id))
+    .where(eq(nodes.id, id))
+    .limit(1);
+  
+  if (result.length === 0) return null;
+  
+  return {
+    ...result[0].node,
+    document: result[0].document,
+  };
+}
+
+export async function getRootNodes() {
+  return await db
+    .select()
+    .from(nodes)
+    .where(isNull(nodes.parentId))
+    .orderBy(asc(nodes.sortOrder));
+}
+
+export async function getChildrenNodes(parentId: number) {
+  return await db
+    .select()
+    .from(nodes)
+    .where(eq(nodes.parentId, parentId))
+    .orderBy(asc(nodes.sortOrder));
+}
+
+export async function getNodeByPath(path: string) {
+  return await db.select().from(nodes).where(eq(nodes.path, path)).limit(1);
+}
+
+export async function createNode(data: NewNode) {
+  return await db.insert(nodes).values(data).returning();
+}
+
+export async function updateNode(id: number, data: Partial<NewNode>) {
+  return await db.update(nodes).set({ ...data, updatedAt: new Date() }).where(eq(nodes.id, id)).returning();
+}
+
+export async function deleteNode(id: number) {
+  return await db.delete(nodes).where(eq(nodes.id, id)).returning();
+}
+
+// 递归获取节点树
+export async function getNodeTree(parentId: number | null = null): Promise<any[]> {
+  const items = await db
+    .select({
+      node: nodes,
+      document: documents,
+    })
+    .from(nodes)
+    .leftJoin(documents, eq(nodes.documentId, documents.id))
+    .where(parentId === null ? isNull(nodes.parentId) : eq(nodes.parentId, parentId))
+    .orderBy(asc(nodes.sortOrder));
+  
+  const result: any[] = [];
+  for (const item of items) {
+    const children = await getNodeTree(item.node.id);
+    result.push({
+      id: item.node.id,
+      title: item.node.title,
+      level: item.node.level,
+      isDirectory: item.node.isDirectory,
+      content: item.document?.content || null,
+      children: children.length > 0 ? children : undefined,
+    });
+  }
+  return result;
+}
+
+// 资源操作
+export async function getResourceById(id: number) {
+  return await db.select().from(resources).where(eq(resources.id, id)).limit(1);
+}
+
+export async function createResource(data: NewResource) {
+  return await db.insert(resources).values(data).returning();
+}
+
+export async function updateResource(id: number, data: Partial<NewResource>) {
+  return await db.update(resources).set(data).where(eq(resources.id, id)).returning();
+}
+
+export async function deleteResource(id: number) {
+  return await db.delete(resources).where(eq(resources.id, id)).returning();
+}
+
+// 文档资源关联操作
+export async function getDocumentResources(documentId: number) {
+  return await db
+    .select({
+      documentResource: documentResources,
+      resource: resources,
+    })
+    .from(documentResources)
+    .innerJoin(resources, eq(documentResources.resourceId, resources.id))
+    .where(eq(documentResources.documentId, documentId));
+}
+
+export async function createDocumentResource(data: NewDocumentResource) {
+  return await db.insert(documentResources).values(data).returning();
+}
+
+export async function deleteDocumentResource(id: number) {
+  return await db.delete(documentResources).where(eq(documentResources.id, id)).returning();
 }

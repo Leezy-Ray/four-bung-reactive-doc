@@ -74,137 +74,121 @@ export default function EditorLayout({
   const [editingTitle, setEditingTitle] = useState<string>(''); // 正在编辑的标题
   const [deleteConfirm, setDeleteConfirm] = useState<{ item: TocItem; parentItem?: TocItem } | null>(null); // 删除确认对话框
   const editorRefFromProvider = useRef<RichTextEditorHandle | null>(null);
+  const [loading, setLoading] = useState(true);
   
-  // 目录数据示例（树形结构）- 使用 Delta JSON 格式
-  const [tocItems, setTocItems] = useState<TocItem[]>([
-    { 
-      id: 1, 
-      title: '介绍', 
-      level: 1,
-      isDirectory: true,
-      content: {
-        ops: [
-          { insert: '介绍\n', attributes: { header: 1 } },
-          { insert: '这是介绍部分的内容\n' }
-        ]
-      }
-    },
-    { 
-      id: 2, 
-      title: '安装步骤', 
-      level: 1,
-      isDirectory: true,
-      children: [
-        { 
-          id: 3, 
-          title: '配置环境', 
-          level: 2,
-          isDirectory: false,
-          content: {
-            ops: [
-              { insert: '配置环境\n', attributes: { header: 2 } },
-              { insert: '环境配置的详细步骤\n' }
-            ]
-          }
-        },
-        { 
-          id: 4, 
-          title: '基础设置', 
-          level: 3,
-          isDirectory: false,
-          content: {
-            ops: [
-              { insert: '基础设置\n', attributes: { header: 3 } },
-              { insert: '基础设置说明\n' }
-            ]
-          }
+  // 目录数据（从数据库加载）
+  const [tocItems, setTocItems] = useState<TocItem[]>([]);
+  
+  // 从数据库加载节点树
+  useEffect(() => {
+    const loadNodes = async () => {
+      try {
+        setLoading(true);
+        const response = await fetch('/api/nodes?tree=true');
+        const result = await response.json();
+        if (result.success) {
+          setTocItems(result.data);
+        } else {
+          console.error('Failed to load nodes:', result.error);
         }
-      ]
-    },
-    { 
-      id: 5, 
-      title: '高级配置', 
-      level: 1,
-      isDirectory: false,
-      content: {
-        ops: [
-          { insert: '高级配置\n', attributes: { header: 1 } },
-          { insert: '高级配置选项\n' }
-        ]
+      } catch (error) {
+        console.error('Error loading nodes:', error);
+      } finally {
+        setLoading(false);
       }
-    },
-    { 
-      id: 6, 
-      title: '故障排除', 
-      level: 1,
-      isDirectory: true,
-      children: [
-        { 
-          id: 7, 
-          title: '常见问题', 
-          level: 2,
-          isDirectory: false,
-          content: {
-            ops: [
-              { insert: '常见问题\n', attributes: { header: 2 } },
-              { insert: '常见问题解答\n' }
-            ]
-          }
-        }
-      ]
-    }
-  ]);
+    };
+    
+    loadNodes();
+  }, []);
 
-  // 保存当前编辑的内容
-  const saveCurrentContent = () => {
+  // 保存当前编辑的内容到数据库
+  const saveCurrentContent = async () => {
     if (selectedItem && !selectedItem.isDirectory && editorRefFromProvider.current) {
       const currentContent = editorRefFromProvider.current.getContent();
-      const updateItems = (items: TocItem[]): TocItem[] => {
-        return items.map(i => {
-          if (i.id === selectedItem.id) {
-            return {
-              ...i,
-              content: currentContent
-            };
-          }
-          if (i.children) {
-            return {
-              ...i,
-              children: updateItems(i.children)
-            };
-          }
-          return i;
+      
+      try {
+        // 更新节点内容到数据库
+        const response = await fetch(`/api/nodes/${selectedItem.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: currentContent }),
         });
-      };
-      setTocItems(updateItems(tocItems));
+        
+        const result = await response.json();
+        if (result.success) {
+          // 更新本地状态
+          const updateItems = (items: TocItem[]): TocItem[] => {
+            return items.map(i => {
+              if (i.id === selectedItem.id) {
+                return {
+                  ...i,
+                  content: currentContent
+                };
+              }
+              if (i.children) {
+                return {
+                  ...i,
+                  children: updateItems(i.children)
+                };
+              }
+              return i;
+            });
+          };
+          setTocItems(updateItems(tocItems));
+        } else {
+          console.error('Failed to save content:', result.error);
+        }
+      } catch (error) {
+        console.error('Error saving content:', error);
+      }
     }
   };
 
-  // 更新项目标题
-  const updateItemTitle = (itemId: number, newTitle: string) => {
-    const updateItems = (items: TocItem[]): TocItem[] => {
-      return items.map(i => {
-        if (i.id === itemId) {
-          return { ...i, title: newTitle };
-        }
-        if (i.children) {
-          return {
-            ...i,
-            children: updateItems(i.children)
-          };
-        }
-        return i;
+  // 更新项目标题（同步到数据库）
+  const updateItemTitle = async (itemId: number, newTitle: string) => {
+    try {
+      const response = await fetch(`/api/nodes/${itemId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: newTitle }),
       });
-    };
-    const updatedItems = updateItems(tocItems);
-    setTocItems(updatedItems);
-    
-    // 同步更新 selectedItem 和 selectedDirectory
-    if (selectedItem && selectedItem.id === itemId) {
-      setSelectedItem({ ...selectedItem, title: newTitle });
-    }
-    if (selectedDirectory && selectedDirectory.id === itemId) {
-      setSelectedDirectory({ ...selectedDirectory, title: newTitle });
+      
+      const result = await response.json();
+      if (result.success) {
+        // 重新加载节点树以获取最新数据（包括路径更新）
+        const treeResponse = await fetch('/api/nodes?tree=true');
+        const treeResult = await treeResponse.json();
+        if (treeResult.success) {
+          setTocItems(treeResult.data);
+          
+          // 同步更新 selectedItem 和 selectedDirectory
+          const findNode = (nodes: TocItem[]): TocItem | null => {
+            for (const node of nodes) {
+              if (node.id === itemId) return node;
+              if (node.children) {
+                const found = findNode(node.children);
+                if (found) return found;
+              }
+            }
+            return null;
+          };
+          
+          const updatedNode = findNode(treeResult.data);
+          if (updatedNode) {
+            if (selectedItem && selectedItem.id === itemId) {
+              setSelectedItem(updatedNode);
+            }
+            if (selectedDirectory && selectedDirectory.id === itemId) {
+              setSelectedDirectory(updatedNode);
+            }
+          }
+        }
+      } else {
+        console.error('Failed to update title:', result.error);
+        alert(result.error || '更新标题失败');
+      }
+    } catch (error) {
+      console.error('Error updating title:', error);
     }
   };
 
@@ -246,9 +230,25 @@ export default function EditorLayout({
     };
   };
 
-  // 删除项目
-  const deleteItem = (itemToDelete: TocItem, parentItem?: TocItem) => {
-    saveCurrentContent();
+  // 删除项目（同步到数据库）
+  const deleteItem = async (itemToDelete: TocItem, parentItem?: TocItem) => {
+    await saveCurrentContent();
+    
+    try {
+      // 从数据库删除节点
+      const response = await fetch(`/api/nodes?id=${itemToDelete.id}`, {
+        method: 'DELETE',
+      });
+      
+      const result = await response.json();
+      if (!result.success) {
+        console.error('Failed to delete node:', result.error);
+        return;
+      }
+    } catch (error) {
+      console.error('Error deleting node:', error);
+      return;
+    }
     
     if (itemToDelete.isDirectory) {
       // 删除目录：删除目录下的所有文档
@@ -446,77 +446,89 @@ export default function EditorLayout({
                 {item.isDirectory && (
                   <>
                     <button 
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation();
-                        saveCurrentContent();
-                        // 新增子目录
-                        const newChild: TocItem = {
-                          id: Date.now(),
-                          title: '新目录',
-                          level: item.level + 1,
-                          isDirectory: true
-                        };
+                        await saveCurrentContent();
                         
-                        const updateItems = (items: TocItem[]): TocItem[] => {
-                          return items.map(i => {
-                            if (i.id === item.id) {
-                              return {
-                                ...i,
-                                children: [...(i.children || []), newChild]
-                              };
-                            }
-                            if (i.children) {
-                              return {
-                                ...i,
-                                children: updateItems(i.children)
-                              };
-                            }
-                            return i;
+                        try {
+                          // 创建新目录到数据库
+                          const response = await fetch('/api/nodes', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              title: '新目录',
+                              isDirectory: true,
+                              parentId: item.id,
+                            }),
                           });
-                        };
-                        
-                        setTocItems(updateItems(tocItems));
+                          
+                          const result = await response.json();
+                          if (result.success) {
+                            // 重新加载节点树
+                            const treeResponse = await fetch('/api/nodes?tree=true');
+                            const treeResult = await treeResponse.json();
+                            if (treeResult.success) {
+                              setTocItems(treeResult.data);
+                            }
+                          } else {
+                            console.error('Failed to create directory:', result.error);
+                          }
+                        } catch (error) {
+                          console.error('Error creating directory:', error);
+                        }
                       }}
                       className="text-xs bg-gray-200 hover:bg-gray-300 rounded px-1"
                     >
                       目录
                     </button>
                     <button 
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation();
-                        saveCurrentContent();
-                        // 新增文档（带空的 Delta 内容）
-                        const newChild: TocItem = {
-                          id: Date.now(),
-                          title: '新文档',
-                          level: item.level + 1,
-                          isDirectory: false,
-                          content: emptyDelta
-                        };
+                        await saveCurrentContent();
                         
-                        const updateItems = (items: TocItem[]): TocItem[] => {
-                          return items.map(i => {
-                            if (i.id === item.id) {
-                              return {
-                                ...i,
-                                children: [...(i.children || []), newChild]
-                              };
-                            }
-                            if (i.children) {
-                              return {
-                                ...i,
-                                children: updateItems(i.children)
-                              };
-                            }
-                            return i;
+                        try {
+                          // 创建新文档到数据库
+                          const response = await fetch('/api/nodes', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              title: '新文档',
+                              isDirectory: false,
+                              parentId: item.id,
+                              content: emptyDelta,
+                            }),
                           });
-                        };
-                        
-                        const updatedItems = updateItems(tocItems);
-                        setTocItems(updatedItems);
-                        // 自动选中新创建的文档，保持目录选中状态
-                        setSelectedItem(newChild);
-                        setSelectedDirectory(item);
+                          
+                          const result = await response.json();
+                          if (result.success) {
+                            // 重新加载节点树
+                            const treeResponse = await fetch('/api/nodes?tree=true');
+                            const treeResult = await treeResponse.json();
+                            if (treeResult.success) {
+                              setTocItems(treeResult.data);
+                              // 自动选中新创建的文档
+                              const findNode = (nodes: TocItem[]): TocItem | null => {
+                                for (const node of nodes) {
+                                  if (node.id === result.data.id) return node;
+                                  if (node.children) {
+                                    const found = findNode(node.children);
+                                    if (found) return found;
+                                  }
+                                }
+                                return null;
+                              };
+                              const newDoc = findNode(treeResult.data);
+                              if (newDoc) {
+                                setSelectedItem(newDoc);
+                                setSelectedDirectory(item);
+                              }
+                            }
+                          } else {
+                            console.error('Failed to create document:', result.error);
+                          }
+                        } catch (error) {
+                          console.error('Error creating document:', error);
+                        }
                       }}
                       className="text-xs bg-blue-200 hover:bg-blue-300 rounded px-1"
                     >
@@ -603,18 +615,41 @@ export default function EditorLayout({
             <h2 className="text-lg font-semibold">目录</h2>
             <div className="flex space-x-1">
               <button
-                onClick={() => {
-                  saveCurrentContent();
-                  // 在根目录新建目录
-                  const newDir: TocItem = {
-                    id: Date.now(),
-                    title: '新目录',
-                    level: 1,
-                    isDirectory: true
-                  };
-                  setTocItems([...tocItems, newDir]);
-                  setSelectedDirectory(newDir);
-                  setSelectedItem(null);
+                onClick={async () => {
+                  await saveCurrentContent();
+                  
+                  try {
+                    // 在根目录新建目录
+                    const response = await fetch('/api/nodes', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        title: '新目录',
+                        isDirectory: true,
+                        parentId: null,
+                      }),
+                    });
+                    
+                    const result = await response.json();
+                    if (result.success) {
+                      // 重新加载节点树
+                      const treeResponse = await fetch('/api/nodes?tree=true');
+                      const treeResult = await treeResponse.json();
+                      if (treeResult.success) {
+                        setTocItems(treeResult.data);
+                        // 选中新创建的目录
+                        const newDir = treeResult.data.find((n: TocItem) => n.id === result.data.id);
+                        if (newDir) {
+                          setSelectedDirectory(newDir);
+                          setSelectedItem(null);
+                        }
+                      }
+                    } else {
+                      console.error('Failed to create directory:', result.error);
+                    }
+                  } catch (error) {
+                    console.error('Error creating directory:', error);
+                  }
                 }}
                 className="text-xs bg-gray-500 hover:bg-gray-600 text-white px-2 py-1 rounded"
                 title="在根目录新建目录"
@@ -622,19 +657,42 @@ export default function EditorLayout({
                 + 目录
               </button>
               <button
-                onClick={() => {
-                  saveCurrentContent();
-                  // 在根目录新建文档
-                  const newDoc: TocItem = {
-                    id: Date.now(),
-                    title: '新文档',
-                    level: 1,
-                    isDirectory: false,
-                    content: emptyDelta
-                  };
-                  setTocItems([...tocItems, newDoc]);
-                  setSelectedItem(newDoc);
-                  setSelectedDirectory(null);
+                onClick={async () => {
+                  await saveCurrentContent();
+                  
+                  try {
+                    // 在根目录新建文档
+                    const response = await fetch('/api/nodes', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        title: '新文档',
+                        isDirectory: false,
+                        parentId: null,
+                        content: emptyDelta,
+                      }),
+                    });
+                    
+                    const result = await response.json();
+                    if (result.success) {
+                      // 重新加载节点树
+                      const treeResponse = await fetch('/api/nodes?tree=true');
+                      const treeResult = await treeResponse.json();
+                      if (treeResult.success) {
+                        setTocItems(treeResult.data);
+                        // 选中新创建的文档
+                        const newDoc = treeResult.data.find((n: TocItem) => n.id === result.data.id);
+                        if (newDoc) {
+                          setSelectedItem(newDoc);
+                          setSelectedDirectory(null);
+                        }
+                      }
+                    } else {
+                      console.error('Failed to create document:', result.error);
+                    }
+                  } catch (error) {
+                    console.error('Error creating document:', error);
+                  }
                 }}
                 className="text-xs bg-green-500 hover:bg-green-600 text-white px-2 py-1 rounded"
                 title="在根目录新建文档"
@@ -677,8 +735,8 @@ export default function EditorLayout({
             <span className="text-sm text-gray-500">用户信息</span>
             <button 
               className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md text-sm"
-              onClick={() => {
-               
+              onClick={async () => {
+                await saveCurrentContent();
               }}
             >
               保存
@@ -708,28 +766,44 @@ export default function EditorLayout({
                       ? selectedItem.title
                       : undefined
                 }
-                onSave={(content: ContentDelta) => {
-                  // 更新选中文档的内容
+                onSave={async (content: ContentDelta) => {
+                  // 更新选中文档的内容到数据库
                   if (selectedItem && !selectedItem.isDirectory) {
-                    const updateItems = (items: TocItem[]): TocItem[] => {
-                      return items.map(item => {
-                        if (item.id === selectedItem.id) {
-                          return {
-                            ...item,
-                            content
-                          };
-                        }
-                        if (item.children) {
-                          return {
-                            ...item,
-                            children: updateItems(item.children)
-                          };
-                        }
-                        return item;
-                      });
-                    };
+                    // 保存到数据库
+                    const response = await fetch(`/api/nodes/${selectedItem.id}`, {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ content }),
+                    });
                     
-                    setTocItems(updateItems(tocItems));
+                    const result = await response.json();
+                    if (result.success) {
+                      // 更新本地状态
+                      const updateItems = (items: TocItem[]): TocItem[] => {
+                        return items.map(item => {
+                          if (item.id === selectedItem.id) {
+                            return {
+                              ...item,
+                              content
+                            };
+                          }
+                          if (item.children) {
+                            return {
+                              ...item,
+                              children: updateItems(item.children)
+                            };
+                          }
+                          return item;
+                        });
+                      };
+                      
+                      setTocItems(updateItems(tocItems));
+                    } else {
+                      // 抛出错误，让调用者处理
+                      throw new Error(result.error || '保存失败');
+                    }
+                  } else {
+                    throw new Error('没有选中的文档或选中的是目录');
                   }
                 }}
               >
