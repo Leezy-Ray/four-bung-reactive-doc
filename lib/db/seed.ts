@@ -78,14 +78,14 @@ async function seed() {
           factorId: factor.id,
           futureId: future.id,
           date: today.toISOString().split('T')[0], // 转换为 YYYY-MM-DD 格式的字符串
-          value: Math.random() * 100,
+          value: (Math.random() * 100).toString(),
         });
         
         sampleValues.push({
           factorId: factor.id,
           futureId: future.id,
           date: yesterday.toISOString().split('T')[0], // 转换为 YYYY-MM-DD 格式的字符串
-          value: Math.random() * 100,
+          value: (Math.random() * 100).toString(),
         });
       }
     }

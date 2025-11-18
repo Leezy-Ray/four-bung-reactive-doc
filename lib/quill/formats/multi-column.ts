@@ -10,9 +10,11 @@ const BlockEmbed = Quill.import('blots/block/embed') as any;
 
 export type MultiColumnValue = {
   columns: number;
+  rows: number;
   height: string;
   items: Array<{
     columnIndex: number;
+    cellId?: string; // 新格式：行-列 ID，如 "0-1"
     type: 'image' | 'chart' | null;
     data: any;
   }>;
@@ -42,7 +44,7 @@ export class MultiColumnBlot extends BlockEmbed {
     static create(value: MultiColumnValue) {
       if (!value || typeof value !== 'object') {
         console.warn('MultiColumnBlot.create: Invalid value', value);
-        value = { columns: 2, height: '500px', items: [] } as MultiColumnValue;
+        value = { columns: 2, rows: 1, height: '200px', items: [] } as MultiColumnValue;
       }
 
       const node = document.createElement(this.tagName);
@@ -53,15 +55,23 @@ export class MultiColumnBlot extends BlockEmbed {
       }
 
       node.setAttribute('data-columns', value.columns.toString());
+      node.setAttribute('data-rows', (value.rows || 1).toString());
       node.setAttribute('data-height', value.height);
       node.setAttribute('data-items', JSON.stringify(value.items || []));
       node.classList.add('ql-multi-column-wrapper');
 
       // 设置样式，使其占据文档流空间
+      // height 是每个单元格的高度，总高度 = 行数 * 每个单元格高度 + gap + padding
+      const cellHeight = value.height || '200px';
+      const cellHeightNum = parseInt(cellHeight.replace('px', '')) || 200;
+      const gap = 8; // gap 是 8px
+      const padding = 16; // padding 是 8px * 2
+      const totalHeight = (value.rows || 1) * cellHeightNum + (value.rows || 1 - 1) * gap + padding;
+      
       node.style.position = 'relative';
       node.style.width = '100%';
-      node.style.height = value.height;
-      node.style.minHeight = value.height;
+      node.style.height = `${totalHeight}px`;
+      node.style.minHeight = `${totalHeight}px`;
       node.style.margin = '0';
       node.style.padding = '0';
       node.style.overflow = 'visible';
@@ -71,7 +81,8 @@ export class MultiColumnBlot extends BlockEmbed {
 
     static value(node: HTMLElement): MultiColumnValue {
       const columns = parseInt(node.getAttribute('data-columns') || '2', 10);
-      const height = node.getAttribute('data-height') || '500px';
+      const rows = parseInt(node.getAttribute('data-rows') || '1', 10);
+      const height = node.getAttribute('data-height') || '200px'; // 每个单元格的高度
       const items: MultiColumnValue['items'] = [];
 
       // 从 DOM 中读取 items（如果有保存的话）
@@ -87,7 +98,7 @@ export class MultiColumnBlot extends BlockEmbed {
         }
       }
 
-      return { columns, height, items };
+      return { columns, rows, height, items };
     }
 
  
@@ -129,11 +140,48 @@ export class MultiColumnBlot extends BlockEmbed {
 
       const editable = quill.isEnabled();
 
+      // 获取编辑配置回调（从 Quill 实例上获取）
+      const onEditConfig = (quill as any).__multiColumnEditConfigCallback;
+      
       const layoutElement = React.createElement(MultiColumnLayout, {
         columns: value.columns,
+        rows: value.rows || 1,
         height: value.height,
         items: value.items,
         editable,
+        quillInstance: quill,
+        onEditConfig: onEditConfig,
+        onConfigUpdate: (newConfig: { columns: number; rows: number; height: string }) => {
+          // 更新配置
+          const updatedValue: MultiColumnValue = {
+            ...value,
+            columns: newConfig.columns,
+            rows: newConfig.rows,
+            height: newConfig.height, // 每个单元格的高度
+          };
+
+          // 更新 DOM 属性
+          // height 是每个单元格的高度，总高度 = 行数 * 每个单元格高度 + gap + padding
+          const cellHeight = updatedValue.height || '200px';
+          const cellHeightNum = parseInt(cellHeight.replace('px', '')) || 200;
+          const gap = 8;
+          const padding = 16;
+          const totalHeight = updatedValue.rows * cellHeightNum + (updatedValue.rows - 1) * gap + padding;
+          
+          domNode.setAttribute('data-columns', updatedValue.columns.toString());
+          domNode.setAttribute('data-rows', updatedValue.rows.toString());
+          domNode.setAttribute('data-height', updatedValue.height);
+          domNode.style.height = `${totalHeight}px`;
+          domNode.style.minHeight = `${totalHeight}px`;
+
+          // 重新渲染
+          this.renderLayout();
+
+          // 通知 Quill 内容已更改
+          if (quill && typeof (quill as any).update === 'function') {
+            (quill as any).update('user');
+          }
+        },
         onItemInsert: (columnIndex: number, type: 'image' | 'chart', data: any) => {
           // 更新 items（用于在 MultiColumnLayout 中显示）
           const newItems = [...value.items];
@@ -153,6 +201,7 @@ export class MultiColumnBlot extends BlockEmbed {
 
           // 更新 DOM 属性
           domNode.setAttribute('data-columns', updatedValue.columns.toString());
+          domNode.setAttribute('data-rows', (updatedValue.rows || 1).toString());
           domNode.setAttribute('data-height', updatedValue.height);
           domNode.setAttribute('data-items', JSON.stringify(updatedValue.items));
 

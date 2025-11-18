@@ -16,7 +16,9 @@
     "db:test-metric": "bun run lib/db/test-metric-mapping.ts",
     "db:test-data": "bun run lib/db/test-future-metric-data.ts",
     "db:test-chart": "bun run lib/db/test-chart-data.ts",
-    "db:check-columns": "bun run lib/db/check-table-columns.ts"
+    "db:check-columns": "bun run lib/db/check-table-columns.ts",
+    "db:create-admin": "bun run lib/db/create-admin.ts",
+    "db:create-users": "bun run lib/db/create-users.ts"
   },
   "dependencies": {
     "@types/lodash": "^4.17.20",
@@ -29,12 +31,14 @@
     "echarts-for-react": "^3.0.2",
     "lodash": "^4.17.21",
     "next": "16.0.1",
+    "next-auth": "^5.0.0-beta.30",
     "pg": "^8.16.3",
     "postgres": "^3.3.5",
     "quill": "^2.0.3",
     "react": "19.2.0",
     "react-dom": "19.2.0",
-    "react-quill": "^2.0.0"
+    "react-quill": "^2.0.0",
+    "zod": "^4.1.12"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

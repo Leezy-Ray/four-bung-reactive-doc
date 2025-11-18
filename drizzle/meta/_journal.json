@@ -15,6 +15,41 @@
       "when": 1763082217657,
       "tag": "0001_mature_proteus",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1763091115544,
+      "tag": "0002_regular_spectrum",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1763108432146,
+      "tag": "0003_many_zaladane",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1763109652087,
+      "tag": "0004_cheerful_falcon",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1763347020767,
+      "tag": "0005_wandering_mariko_yashida",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1763370456238,
+      "tag": "0006_dear_triathlon",
+      "breakpoints": true
     }
   ]
 }

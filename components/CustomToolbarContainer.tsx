@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import EditViewToggleButton from './EditViewToggleButton';
 import ChartToolbarButton from './ChartToolbarButton';
 import MultiColumnToolbarButton from './MultiColumnToolbarButton';
+import FileToolbarButton from './FileToolbarButton';
 
 /**
  * 自定义工具栏项的 Props 接口
@@ -63,6 +64,17 @@ function CustomToolbarContainer({
         props: {
           onClick: () => {
             const event = new CustomEvent('quill-show-multi-column-dialog');
+            quillInstance.root.dispatchEvent(event);
+          },
+        },
+        formatsStyle: undefined,
+      },
+      {
+        id: 'file-toolbar-button',
+        component: FileToolbarButton,
+        props: {
+          onClick: () => {
+            const event = new CustomEvent('quill-show-file-upload-dialog');
             quillInstance.root.dispatchEvent(event);
           },
         },

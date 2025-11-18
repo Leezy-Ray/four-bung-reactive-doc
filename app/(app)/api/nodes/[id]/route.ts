@@ -1,0 +1,211 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@/app/(auth)/auth';
+import { getNodeById, updateNode, deleteNode } from '@/lib/db/queries';
+import { updateNodePath } from '@/lib/db/node-utils';
+import { canViewDocument, canEditDocument } from '@/lib/auth/permissions';
+import type { ContentDelta } from '@/types/content';
+
+// GET - 获取单个节点
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
+    const resolvedParams = await Promise.resolve(params);
+    const nodeId = parseInt(resolvedParams.id);
+    
+    if (isNaN(nodeId)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid node ID' },
+        { status: 400 }
+      );
+    }
+    
+    const node = await getNodeById(nodeId);
+    
+    if (!node) {
+      return NextResponse.json(
+        { success: false, error: 'Node not found' },
+        { status: 404 }
+      );
+    }
+
+    // 检查查看权限
+    if (node.documentId && !(await canViewDocument(node.documentId))) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: No permission to view this document' },
+        { status: 403 }
+      );
+    }
+    
+    return NextResponse.json({ success: true, data: node });
+  } catch (error) {
+    console.error('Error fetching node:', error);
+    return NextResponse.json(
+      { success: false, error: 'Failed to fetch node' },
+      { status: 500 }
+    );
+  }
+}
+
+// PUT - 更新单个节点
+export async function PUT(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
+    const resolvedParams = await Promise.resolve(params);
+    const nodeId = parseInt(resolvedParams.id);
+    
+    if (isNaN(nodeId)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid node ID' },
+        { status: 400 }
+      );
+    }
+    
+    const body = await request.json();
+    const { title, parentId, content } = body;
+    
+    const node = await getNodeById(nodeId);
+    if (!node) {
+      return NextResponse.json(
+        { success: false, error: 'Node not found' },
+        { status: 404 }
+      );
+    }
+
+    // 检查编辑权限（更新节点或文档内容需要编辑权限）
+    if (node.documentId && !(await canEditDocument(node.documentId))) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: No permission to edit this document' },
+        { status: 403 }
+      );
+    }
+    
+    // 更新节点标题
+    if (title !== undefined && title !== node.title) {
+      await updateNode(nodeId, { title });
+      // 标题改变后需要更新路径
+      await updateNodePath(nodeId);
+    }
+    
+    // 更新文档内容（如果节点有关联的文档）
+    if (content !== undefined) {
+      if (node.documentId) {
+        // 如果已有文档，更新内容
+        // 注意：content 可能是 null（表示空文档），这是合法的
+        const { updateDocument } = await import('@/lib/db/queries');
+        const { emptyDelta } = await import('@/types/content');
+        // 如果 content 是 null，使用 emptyDelta；否则使用提供的 content
+        const documentContent: ContentDelta = content || emptyDelta;
+        await updateDocument(node.documentId, { content: documentContent });
+      } else {
+        // 如果之前没有文档，现在提供了内容，创建新文档并关联
+        const { createDocument } = await import('@/lib/db/queries');
+        const { emptyDelta } = await import('@/types/content');
+        // 如果 content 是 null 或 undefined，使用 emptyDelta
+        const documentContent: ContentDelta = content || emptyDelta;
+        const document = await createDocument({ content: documentContent });
+        await updateNode(nodeId, { documentId: document[0].id });
+      }
+    }
+    
+    // 重新获取节点
+    const updatedNode = await getNodeById(nodeId);
+    
+    if (!updatedNode) {
+      return NextResponse.json(
+        { success: false, error: 'Node not found after update' },
+        { status: 404 }
+      );
+    }
+    
+    return NextResponse.json({ success: true, data: updatedNode });
+  } catch (error: any) {
+    console.error('Error updating node:', error);
+    
+    // 检查是否是唯一约束冲突（同一父节点下标题重复）
+    if (error?.code === '23505' || error?.message?.includes('unique') || error?.message?.includes('duplicate')) {
+      return NextResponse.json(
+        { success: false, error: '同一目录下已存在相同名称的节点，请使用不同的名称' },
+        { status: 400 }
+      );
+    }
+    
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to update node', details: error?.stack },
+      { status: 500 }
+    );
+  }
+}
+
+// DELETE - 删除单个节点
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
+    const resolvedParams = await Promise.resolve(params);
+    const nodeId = parseInt(resolvedParams.id);
+    
+    if (isNaN(nodeId)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid node ID' },
+        { status: 400 }
+      );
+    }
+    
+    const node = await getNodeById(nodeId);
+    if (!node) {
+      return NextResponse.json(
+        { success: false, error: 'Node not found' },
+        { status: 404 }
+      );
+    }
+
+    // 检查编辑权限（删除节点需要编辑权限）
+    if (node.documentId && !(await canEditDocument(node.documentId))) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: No permission to delete this document' },
+        { status: 403 }
+      );
+    }
+    
+    // 删除节点（级联删除会自动处理子节点和关联的文档）
+    await deleteNode(nodeId);
+    
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('Error deleting node:', error);
+    return NextResponse.json(
+      { success: false, error: 'Failed to delete node' },
+      { status: 500 }
+    );
+  }
+}
+

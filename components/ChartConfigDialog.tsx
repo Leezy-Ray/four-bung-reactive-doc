@@ -29,6 +29,10 @@ interface ChartConfigDialogProps {
    * Quill 实例（用于获取光标位置）
    */
   quillInstance?: any;
+  /**
+   * 是否居中显示（固定到屏幕中心）
+   */
+  centerMode?: boolean;
 }
 
 /**
@@ -41,6 +45,7 @@ export default function ChartConfigDialog({
   onInsert,
   position,
   quillInstance,
+  centerMode = false,
 }: ChartConfigDialogProps) {
   const [metrics, setMetrics] = useState<Array<{ id: number; metric_name: string }>>([]);
   const [config, setConfig] = useState({
@@ -75,30 +80,38 @@ export default function ChartConfigDialog({
 
   // 计算对话框位置
   useEffect(() => {
-    if (open && quillInstance) {
-      const range = quillInstance.getSelection(true);
-      if (range) {
-        const bounds = quillInstance.getBounds(range.index);
-        if (bounds) {
-          // 获取 Quill 编辑器容器
-          const container = quillInstance.container;
-          if (container) {
-            const containerRect = container.getBoundingClientRect();
-            // 计算光标右侧位置（光标位置作为对话框左上角）
-            const cursorX = containerRect.left + bounds.left + bounds.width;
-            const cursorY = containerRect.top + bounds.top;
-            
-            setDialogPosition({
-              x: cursorX,
-              y: cursorY,
-            });
-          } 
+    if (open) {
+      if (centerMode) {
+        // 居中模式：固定到屏幕中心
+        setDialogPosition({
+          x: window.innerWidth / 2,
+          y: window.innerHeight / 2,
+        });
+      } else if (quillInstance) {
+        const range = quillInstance.getSelection(true);
+        if (range) {
+          const bounds = quillInstance.getBounds(range.index);
+          if (bounds) {
+            // 获取 Quill 编辑器容器
+            const container = quillInstance.container;
+            if (container) {
+              const containerRect = container.getBoundingClientRect();
+              // 计算光标右侧位置（光标位置作为对话框左上角）
+              const cursorX = containerRect.left + bounds.left + bounds.width;
+              const cursorY = containerRect.top + bounds.top;
+              
+              setDialogPosition({
+                x: cursorX,
+                y: cursorY,
+              });
+            } 
+          }
         }
+      } else if (position) {
+        setDialogPosition(position);
       }
-    } else if (open && position) {
-      setDialogPosition(position);
     }
-  }, [open, quillInstance, position]);
+  }, [open, quillInstance, position, centerMode]);
 
   // 点击外部关闭
   useEffect(() => {
@@ -156,8 +169,9 @@ export default function ChartConfigDialog({
       ref={dialogRef}
       style={{
         position: 'fixed',
-        left: `${dialogPosition.x}px`,
-        top: `${dialogPosition.y}px`,
+        left: centerMode ? '50%' : `${dialogPosition.x}px`,
+        top: centerMode ? '50%' : `${dialogPosition.y}px`,
+        transform: centerMode ? 'translate(-50%, -50%)' : 'none',
         backgroundColor: 'white',
         borderRadius: '8px',
         boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',

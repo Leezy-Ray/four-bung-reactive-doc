@@ -6,11 +6,13 @@ import 'quill/dist/quill.snow.css';
 import type { ContentDelta } from '@/types/content';
 import { ChartBlot } from '@/lib/quill/formats/chart';
 import { MultiColumnBlot } from '@/lib/quill/formats/multi-column';
+import { FileBlot } from '@/lib/quill/formats/file';
 import { registerQuillInstance } from '@/lib/quill/utils/quill-instance';
 import CustomToolbarContainer from '@/components/CustomToolbarContainer';
 import SlashCommandTooltip from '@/components/SlashCommandTooltip';
 import ChartConfigDialog from '@/components/ChartConfigDialog';
 import MultiColumnConfigDialog from '@/components/MultiColumnConfigDialog';
+import FileUploadDialog from '@/components/FileUploadDialog';
 
 // Define the ref type for the RichTextEditor component
 export type RichTextEditorHandle = {
@@ -46,6 +48,13 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
   const [quillReady, setQuillReady] = useState(false);
   const [showChartDialog, setShowChartDialog] = useState(false);
   const [showMultiColumnDialog, setShowMultiColumnDialog] = useState(false);
+  const [showFileUploadDialog, setShowFileUploadDialog] = useState(false);
+  const [multiColumnEditConfig, setMultiColumnEditConfig] = useState<{
+    columns: number;
+    rows: number;
+    height: string;
+    nodeIndex?: number;
+  } | null>(null);
 
   // 设置 Enter 键处理：清除标题格式继承
   const setupEnterKeyHandler = (quillInstance: Quill) => {
@@ -129,6 +138,7 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
     // 注册自定义 Blot
     ChartBlot.register();
     MultiColumnBlot.register();
+    FileBlot.register();
 
     // 再次检查容器
     if (!editorRef.current) {
@@ -179,12 +189,69 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
       setShowMultiColumnDialog(true);
     };
 
+    const handleShowFileUploadDialog = () => {
+      setShowFileUploadDialog(true);
+    };
+
     editorElement.addEventListener('quill-show-chart-dialog', handleShowChartDialog);
     editorElement.addEventListener('quill-show-multi-column-dialog', handleShowMultiColumnDialog);
+    editorElement.addEventListener('quill-show-file-upload-dialog', handleShowFileUploadDialog);
+    
+    // 处理编辑多列布局配置的回调函数
+    const handleEditMultiColumnConfig = (config: { columns: number; rows: number; height: string }) => {
+      const { columns, rows, height } = config;
+      if (!columns || !rows || !height) return;
+      
+      // 找到当前选中的多列布局节点
+      if (quillRef.current) {
+        const range = quillRef.current.getSelection(true);
+        if (range) {
+          const [blot, offset] = quillRef.current.getLeaf(range.index);
+          if (blot && blot.statics.blotName === 'multiColumn') {
+            setMultiColumnEditConfig({ columns, rows, height, nodeIndex: range.index });
+            setShowMultiColumnDialog(true);
+          } else {
+            // 如果当前光标不在多列布局内，尝试查找最近的多列布局
+            const contents = quillRef.current.getContents();
+            let foundIndex = -1;
+            for (let i = range.index; i >= 0; i--) {
+              const [b, o] = quillRef.current.getLeaf(i);
+              if (b && b.statics.blotName === 'multiColumn') {
+                foundIndex = i;
+                break;
+              }
+            }
+            if (foundIndex >= 0) {
+              const [blot, offset] = quillRef.current.getLeaf(foundIndex);
+              const value = (blot as any).value();
+              if (value) {
+                setMultiColumnEditConfig({ 
+                  columns: value.columns || columns, 
+                  rows: value.rows || rows, 
+                  height: value.height || height, 
+                  nodeIndex: foundIndex 
+                });
+                setShowMultiColumnDialog(true);
+              }
+            }
+          }
+        }
+      }
+    };
+    
+    // 将回调函数存储到 Quill 实例上，供 MultiColumnBlot 使用
+    if (quillRef.current) {
+      (quillRef.current as any).__multiColumnEditConfigCallback = handleEditMultiColumnConfig;
+    }
 
     return () => {
       editorElement.removeEventListener('quill-show-chart-dialog', handleShowChartDialog);
       editorElement.removeEventListener('quill-show-multi-column-dialog', handleShowMultiColumnDialog);
+      editorElement.removeEventListener('quill-show-file-upload-dialog', handleShowFileUploadDialog);
+      // 清理回调函数
+      if (quillRef.current) {
+        delete (quillRef.current as any).__multiColumnEditConfigCallback;
+      }
     };
   }, [quillReady]);
 
@@ -193,12 +260,38 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
   const handleTooltipOptionClick = (option: any, newIndex: number) => {
     if (!quillRef.current) return;
 
-     if (option.format === 'chart') {
-          // 对于图表，打开配置对话框
-          setShowChartDialog(true);
+    if (option.format === 'image') {
+      // 对于图片，使用 Quill 官方的 image 格式
+      // 创建一个临时的文件输入框让用户选择图片
+      const input = document.createElement('input');
+      input.setAttribute('type', 'file');
+      input.setAttribute('accept', 'image/*');
+      input.style.display = 'none';
+      input.onchange = (e: any) => {
+        const file = e.target.files?.[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = (event: any) => {
+            const imageUrl = event.target.result;
+            // 使用 Quill 官方的 image 插入方式
+            quillRef.current?.insertEmbed(newIndex, 'image', imageUrl, 'user');
+            quillRef.current?.setSelection(newIndex + 1, 0);
+          };
+          reader.readAsDataURL(file);
+        }
+        document.body.removeChild(input);
+      };
+      document.body.appendChild(input);
+      input.click();
+    } else if (option.format === 'chart') {
+      // 对于图表，打开配置对话框
+      setShowChartDialog(true);
     } else if (option.format === 'multi-column') {
       // 对于多列布局，打开配置对话框
       setShowMultiColumnDialog(true);
+    } else if (option.format === 'file') {
+      // 对于文件，打开上传对话框
+      setShowFileUploadDialog(true);
     } else if (option.format === 'header') {
       // 对于标题格式，需要应用到当前行/块
       quillRef.current.format('header', option.value, 'user');
@@ -207,9 +300,9 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
       // 对于列表格式，应用到当前块
       quillRef.current.format('list', option.value, 'user');
       quillRef.current.setSelection(newIndex, 0);
-        } else {
+    } else {
       // 其他格式（如粗体、斜体等行内格式）
-          quillRef.current.format(option.format, option.value, 'user');
+      quillRef.current.format(option.format, option.value, 'user');
       quillRef.current.setSelection(newIndex, 0);
     }
   };
@@ -258,16 +351,93 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
     }
   };
 
-  // 插入多列布局
-  const handleInsertMultiColumn = (config: {
-    columns: number;
-    height: string;
+  // 插入文件
+  const handleFileUploadSuccess = (fileData: {
+    id?: number;
+    url: string;
+    fileName: string;
+    fileSize: number;
+    fileType: string;
   }) => {
     if (quillRef.current) {
       const range = quillRef.current.getSelection(true);
       if (range) {
+        const fileValue = {
+          id: fileData.id,
+          url: fileData.url,
+          fileName: fileData.fileName,
+          fileSize: fileData.fileSize,
+          fileType: fileData.fileType,
+        };
+
+        try {
+          quillRef.current.insertEmbed(range.index, 'file', fileValue, 'user');
+          
+          setTimeout(() => {
+            if (quillRef.current) {
+              const newRange = quillRef.current.getSelection(true);
+              if (newRange) {
+                // 在文件后插入换行符
+                quillRef.current.insertText(newRange.index + 1, '\n', 'user');
+                // 移动光标到换行符后
+                quillRef.current.setSelection(newRange.index + 2, 0);
+              }
+            }
+          }, 0);
+        } catch (error) {
+          console.error('Failed to insert file:', error);
+          alert('插入文件失败，请重试');
+        }
+      }
+    }
+  };
+
+  // 插入/更新多列布局
+  const handleInsertMultiColumn = (config: {
+    columns: number;
+    rows: number;
+    height: string;
+  }) => {
+    if (quillRef.current) {
+      // 如果是编辑模式
+      if (multiColumnEditConfig && multiColumnEditConfig.nodeIndex !== undefined) {
+        const nodeIndex = multiColumnEditConfig.nodeIndex;
+        const [blot, offset] = quillRef.current.getLeaf(nodeIndex);
+        if (blot && blot.statics.blotName === 'multiColumn') {
+          // 更新现有多列布局的配置
+          const updatedValue = {
+            columns: config.columns,
+            rows: config.rows || 1,
+            height: config.height,
+            items: (blot as any).value()?.items || [],
+          };
+          
+          // 更新 DOM 属性
+          const domNode = (blot as any).domNode;
+          if (domNode) {
+            domNode.setAttribute('data-columns', updatedValue.columns.toString());
+            domNode.setAttribute('data-rows', updatedValue.rows.toString());
+            domNode.setAttribute('data-height', updatedValue.height);
+            domNode.style.height = updatedValue.height;
+            domNode.style.minHeight = updatedValue.height;
+            
+            // 触发重新渲染
+            if ((blot as any).renderLayout) {
+              (blot as any).renderLayout();
+            }
+          }
+          
+          setMultiColumnEditConfig(null);
+          return;
+        }
+      }
+      
+      // 插入新多列布局
+      const range = quillRef.current.getSelection(true);
+      if (range) {
         const multiColumnValue = {
           columns: config.columns,
+          rows: config.rows || 1,
           height: config.height,
           items: [],
         };
@@ -304,6 +474,7 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
       if (quillRef.current) {
         // 返回 Delta JSON 格式
         const delta = quillRef.current.getContents();
+        
         // 转换为我们的 ContentDelta 类型
         return {
           ops: delta.ops.map(op => {
@@ -314,7 +485,7 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
                 attributes: op.attributes as any,
               };
             } else if (op.insert && typeof op.insert === 'object') {
-              // 处理嵌入对象（如图表）
+              // 处理嵌入对象（如图表、文件等）
               return {
                 insert: op.insert as any,
               };
@@ -378,9 +549,22 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
                     } as any;
                   }
                 }
-                // 如果已经是 Quill 格式 { insert: { chart: {...} } } 或 { insert: { image: {...} } }，直接返回
+                // 检查是否有 file 字段（我们的 FileEmbed 格式）
+                if ('file' in op.insert) {
+                  const fileEmbed = op.insert as any;
+                  const fileData = fileEmbed.file;
+                  if (fileData && fileData.url) {
+                    // Quill 需要 { insert: { file: fileData } } 格式
+                    return {
+                      insert: { file: fileData },
+                      attributes: (op as any).attributes,
+                    } as any;
+                  }
+                }
+                // 如果已经是 Quill 格式 { insert: { chart: {...} } } 或 { insert: { image: {...} } } 或 { insert: { file: {...} } }，直接返回
                 if (('chart' in op.insert && typeof (op.insert as any).chart === 'object') ||
-                    ('image' in op.insert && typeof (op.insert as any).image === 'object')) {
+                    ('image' in op.insert && typeof (op.insert as any).image === 'object') ||
+                    ('file' in op.insert && typeof (op.insert as any).file === 'object')) {
                   return op as any;
                 }
               }
@@ -438,9 +622,27 @@ const RichTextEditorCore = forwardRef<RichTextEditorHandle>((_, ref) => {
       {/* 多列布局配置对话框 */}
       <MultiColumnConfigDialog
         open={showMultiColumnDialog}
-        onClose={() => setShowMultiColumnDialog(false)}
+        onClose={() => {
+          setShowMultiColumnDialog(false);
+          setMultiColumnEditConfig(null);
+        }}
         onInsert={handleInsertMultiColumn}
         quillInstance={quillRef.current}
+        initialConfig={multiColumnEditConfig ? {
+          columns: multiColumnEditConfig.columns,
+          rows: multiColumnEditConfig.rows,
+          height: multiColumnEditConfig.height,
+        } : undefined}
+        isEditMode={!!multiColumnEditConfig}
+        centerMode={!!multiColumnEditConfig}
+      />
+
+      {/* 文件上传对话框 */}
+      <FileUploadDialog
+        open={showFileUploadDialog}
+        onClose={() => setShowFileUploadDialog(false)}
+        onUploadSuccess={handleFileUploadSuccess}
+        centerMode={true}
       />
     </div>
   );

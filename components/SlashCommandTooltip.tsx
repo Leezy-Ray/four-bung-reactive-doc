@@ -49,8 +49,10 @@ const defaultTooltipOptions: TooltipOption[] = [
   { id: 'h3', label: 'H3', format: 'header', value: 3 },
   { id: 'h4', label: 'H4', format: 'header', value: 4 },
   { id: 'list', label: '列表', format: 'list', value: 'bullet' },
+  { id: 'image', label: '图片', format: 'image', value: true },
   { id: 'chart', label: '图表', format: 'chart', value: true },
   { id: 'multi-column', label: '多列布局', format: 'multi-column', value: true },
+  { id: 'file', label: '文件', format: 'file', value: true },
 ];
 
 /**
@@ -114,16 +116,28 @@ export default function SlashCommandTooltip({
 
     // 默认处理逻辑
     if (option.format === 'image') {
-      // 对于图片，使用自定义 ImageBlot 格式
-      const imageValue = {
-        type: 'image-data' as const,
-        src: 'https://placehold.co/400x300?text=Image',
-        alt: 'Image',
-        width: '400px',
-        height: 'auto',
+      // 对于图片，使用 Quill 官方的 image 格式
+      // 创建一个临时的文件输入框让用户选择图片
+      const input = document.createElement('input');
+      input.setAttribute('type', 'file');
+      input.setAttribute('accept', 'image/*');
+      input.style.display = 'none';
+      input.onchange = (e: any) => {
+        const file = e.target.files?.[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = (event: any) => {
+            const imageUrl = event.target.result;
+            // 使用 Quill 官方的 image 插入方式
+            quillInstance.insertEmbed(newIndex, 'image', imageUrl, 'user');
+            quillInstance.setSelection(newIndex + 1, 0);
+          };
+          reader.readAsDataURL(file);
+        }
+        document.body.removeChild(input);
       };
-      quillInstance.insertEmbed(newIndex, 'custom-image', imageValue, 'user');
-      quillInstance.setSelection(newIndex + 1, 0);
+      document.body.appendChild(input);
+      input.click();
     } else if (option.format === 'chart') {
       // 对于图表，打开配置对话框
       onShowChartDialog?.();
@@ -371,7 +385,9 @@ export default function SlashCommandTooltip({
             boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
             padding: '8px',
             display: 'flex',
-            flexDirection: 'column',
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: '4px',
             minWidth: '120px',
             zIndex: 1000,
           }}
@@ -384,10 +400,11 @@ export default function SlashCommandTooltip({
                 background: 'none',
                 border: 'none',
                 padding: '6px 8px',
-                textAlign: 'left',
+                textAlign: 'center',
                 cursor: 'pointer',
                 fontSize: '14px',
                 borderRadius: '3px',
+                whiteSpace: 'nowrap',
               }}
               onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f0f0f0')}
               onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
