@@ -35,6 +35,10 @@ interface SlashCommandTooltipProps {
    */
   onShowMultiColumnDialog?: () => void;
   /**
+   * 显示文件上传对话框回调
+   */
+  onShowFileUploadDialog?: () => void;
+  /**
    * 自定义选项列表（可选，默认使用内置选项）
    */
   options?: TooltipOption[];
@@ -65,6 +69,7 @@ export default function SlashCommandTooltip({
   onOptionClick,
   onShowChartDialog,
   onShowMultiColumnDialog,
+  onShowFileUploadDialog,
   options = defaultTooltipOptions,
 }: SlashCommandTooltipProps) {
   const tooltipRef = useRef<HTMLDivElement>(null);
@@ -144,6 +149,16 @@ export default function SlashCommandTooltip({
     } else if (option.format === 'multi-column') {
       // 对于多列布局，打开配置对话框
       onShowMultiColumnDialog?.();
+    } else if (option.format === 'file') {
+      // 对于文件，打开文件上传对话框
+      // 优先使用回调函数，如果没有则触发自定义事件
+      if (onShowFileUploadDialog) {
+        onShowFileUploadDialog();
+      } else {
+        // 触发自定义事件，让 QuillEditor 监听并显示对话框
+        const event = new CustomEvent('quill-show-file-upload-dialog');
+        quillInstance.root.dispatchEvent(event);
+      }
     } else if (option.format === 'header') {
       // 对于标题格式，需要应用到当前行/块
       quillInstance.format('header', option.value, 'user');

@@ -138,7 +138,7 @@ export class MultiColumnBlot extends BlockEmbed {
         domNode.appendChild(mount);
       }
 
-      const editable = quill.isEnabled();
+      const editable = (quill.root as HTMLElement).contentEditable !== 'false';
 
       // 获取编辑配置回调（从 Quill 实例上获取）
       const onEditConfig = (quill as any).__multiColumnEditConfigCallback;

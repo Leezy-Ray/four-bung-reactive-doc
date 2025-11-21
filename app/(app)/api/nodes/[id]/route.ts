@@ -115,7 +115,7 @@ export async function PUT(
         const { emptyDelta } = await import('@/types/content');
         // 如果 content 是 null，使用 emptyDelta；否则使用提供的 content
         const documentContent: ContentDelta = content || emptyDelta;
-        await updateDocument(node.documentId, { content: documentContent });
+        await updateDocument(node.documentId, { content: documentContent }, true); // isPublic = true (nodes 表关联公共文档)
       } else {
         // 如果之前没有文档，现在提供了内容，创建新文档并关联
         const { createDocument } = await import('@/lib/db/queries');

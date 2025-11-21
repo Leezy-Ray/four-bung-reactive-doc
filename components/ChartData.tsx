@@ -313,7 +313,7 @@ export default function ChartDataComponent({
   }
 
   return (
-    <div className="relative" style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div className="relative" style={{ width: '100%', height: '100%', minHeight: '400px', display: 'flex', flexDirection: 'column', flex: 1 }}>
       {editable && (
         <div className="mb-2 flex justify-end">
           <button
@@ -418,11 +418,11 @@ export default function ChartDataComponent({
       )}
 
       {chartData && (
-        <div className="bg-white p-4 rounded-lg shadow" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <div className="bg-white p-4 rounded-lg shadow" style={{ flex: '1 1 0%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           <ReactECharts 
             option={chartOption} 
             notMerge={true}
-            style={{ height: '100%', width: '100%', minHeight: 0 }} 
+            style={{ height: '100%', width: '100%', minHeight: 0, flex: 1 }} 
           />
         </div>
       )}

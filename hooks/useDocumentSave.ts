@@ -1,0 +1,142 @@
+import { useCallback, useEffect, useRef } from 'react';
+import type { TocItem } from '@/types/editor';
+import type { ContentDelta } from '@/types/content';
+import type { RichTextEditorHandle } from '@/components/RichTextEditor';
+import { isContentEmpty } from '@/lib/editor/content-utils';
+import { updateItemContent } from '@/lib/editor/tree-utils';
+
+interface UseDocumentSaveOptions {
+  selectedItem: TocItem | null;
+  editorRef: React.RefObject<RichTextEditorHandle | null>;
+  setSelectedItem: (item: TocItem | null) => void;
+  setTocItems: (items: TocItem[] | ((prev: TocItem[]) => TocItem[])) => void;
+  setUserItems: (items: TocItem[] | ((prev: TocItem[]) => TocItem[])) => void;
+  autoSaveEnabled: boolean;
+}
+
+/**
+ * Hook 用于处理文档保存逻辑
+ */
+export function useDocumentSave({
+  selectedItem,
+  editorRef,
+  setSelectedItem,
+  setTocItems,
+  setUserItems,
+  autoSaveEnabled,
+}: UseDocumentSaveOptions) {
+  // 保存当前编辑的内容到数据库（静默保存，不显示通知）
+  const saveCurrentContentSilently = useCallback(async () => {
+    if (selectedItem && editorRef.current) {
+      const currentContent = editorRef.current.getContent();
+
+      const isEmpty = isContentEmpty(currentContent);
+      const previousIsEmpty = isContentEmpty(selectedItem.content);
+
+      // 如果内容为空，且之前也没有内容，不保存（避免清空已有内容）
+      if (isEmpty && previousIsEmpty) {
+        return false;
+      }
+
+      try {
+        // 如果选中的是文档（有 documentId），使用 documents API
+        if (selectedItem.documentId) {
+          const response = await fetch(`/api/documents/${selectedItem.documentId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content: currentContent }),
+          });
+
+          const result = await response.json();
+          if (result.success) {
+            // 更新 selectedItem
+            setSelectedItem((prevItem) => {
+              if (prevItem && prevItem.id === selectedItem.id) {
+                return {
+                  ...prevItem,
+                  content: currentContent
+                };
+              }
+              return prevItem;
+            });
+
+            // 重新加载 nodes（公共目录）和 nodes_user（我的文档）以同步更新
+            const nodesResponse = await fetch('/api/nodes?tree=true&includeContent=false');
+            const nodesResult = await nodesResponse.json();
+            if (nodesResult.success) {
+              // 使用 convertPublicToTocItems 确保 isPublic 属性正确设置
+              const { convertPublicToTocItems } = await import('@/hooks/useEditorData');
+              setTocItems(convertPublicToTocItems(nodesResult.data));
+            }
+
+            const nodesUserResponse = await fetch('/api/nodes-user?tree=true');
+            const nodesUserResult = await nodesUserResponse.json();
+            if (nodesUserResult.success) {
+              setUserItems(nodesUserResult.data || []);
+            }
+
+            return true;
+          } else {
+            console.error('Failed to save content:', result.error);
+            return false;
+          }
+        } else {
+          // 使用 nodes API（公共目录）
+          const response = await fetch(`/api/nodes/${selectedItem.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content: currentContent }),
+          });
+
+          const result = await response.json();
+          if (result.success) {
+            // 更新本地状态（使用函数式更新避免依赖 tocItems）
+            setTocItems((prevItems) => updateItemContent(prevItems, selectedItem.id, currentContent));
+
+            // 同时更新 selectedItem
+            setSelectedItem((prevItem) => {
+              if (prevItem && prevItem.id === selectedItem.id) {
+                return {
+                  ...prevItem,
+                  content: currentContent
+                };
+              }
+              return prevItem;
+            });
+            return true;
+          } else {
+            console.error('Failed to save content:', result.error);
+            return false;
+          }
+        }
+      } catch (error) {
+        console.error('Error saving content:', error);
+        return false;
+      }
+    }
+    return false;
+  }, [selectedItem, editorRef, setSelectedItem, setTocItems, setUserItems]);
+
+  // 保存当前编辑的内容到数据库（带通知）
+  const saveCurrentContent = useCallback(async () => {
+    await saveCurrentContentSilently();
+  }, [saveCurrentContentSilently]);
+
+  // 自动保存功能：每5秒保存一次
+  useEffect(() => {
+    if (!autoSaveEnabled || !selectedItem) {
+      return;
+    }
+
+    const intervalId = setInterval(async () => {
+      await saveCurrentContentSilently();
+    }, 5000); // 每5秒保存一次
+
+    return () => {
+      clearInterval(intervalId);
+    };
+  }, [autoSaveEnabled, selectedItem, saveCurrentContentSilently]);
+
+  return { saveCurrentContent, saveCurrentContentSilently };
+}
+

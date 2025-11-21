@@ -4,6 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+
+    "dev:ws:official": "cross-env PORT=1234 HOST=localhost npx @y/websocket-server",
+
+    "dev:test": "concurrently \"bun run dev\" \"bun run dev:ws:official\"",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
@@ -17,8 +21,11 @@
     "db:test-data": "bun run lib/db/test-future-metric-data.ts",
     "db:test-chart": "bun run lib/db/test-chart-data.ts",
     "db:check-columns": "bun run lib/db/check-table-columns.ts",
-    "db:create-admin": "bun run lib/db/create-admin.ts",
-    "db:create-users": "bun run lib/db/create-users.ts"
+            "db:create-admin": "bun run lib/db/create-admin.ts",
+            "db:create-users": "bun run lib/db/create-users.ts",
+            "db:init-folders": "bun run lib/db/init-user-folders.ts",
+            "db:fix-orphaned": "bun run lib/db/fix-orphaned-documents.ts",
+            "db:fix-nodes-user-root": "bun run lib/db/fix-nodes-user-root-documents.ts"
   },
   "dependencies": {
     "@types/lodash": "^4.17.20",
@@ -35,9 +42,14 @@
     "pg": "^8.16.3",
     "postgres": "^3.3.5",
     "quill": "^2.0.3",
+    "quill-cursors": "^4.0.4",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "react-quill": "^2.0.0",
+    "ws": "^8.18.3",
+    "y-quill": "^1.0.0",
+    "y-websocket": "^3.0.0",
+    "yjs": "^13.6.27",
     "zod": "^4.1.12"
   },
   "devDependencies": {
@@ -45,6 +57,10 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/ws": "^8.18.1",
+    "@y/websocket-server": "^0.1.1",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
     "drizzle-kit": "^0.29.0",
     "eslint": "^9",
     "eslint-config-next": "16.0.1",

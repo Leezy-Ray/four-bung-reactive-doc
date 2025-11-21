@@ -20,10 +20,12 @@ export default function ChartToolbarButton({ onClick }: ChartToolbarButtonProps)
       title="插入图表"
       aria-label="插入图表"
       style={{
-        width: '28px',
-        height: '28px',
-        padding: '4px',
-        margin: '0 4px',
+        width: '24px',
+        height: '24px',
+        minHeight: '24px',
+        maxHeight: '24px',
+        padding: '2px',
+        margin: '0 2px',
         border: '1px solid #ccc',
         borderRadius: '3px',
         background: 'white',
@@ -32,6 +34,10 @@ export default function ChartToolbarButton({ onClick }: ChartToolbarButtonProps)
         alignItems: 'center',
         justifyContent: 'center',
         transition: 'background-color 0.2s',
+        verticalAlign: 'middle',
+        boxSizing: 'border-box',
+        lineHeight: '1',
+        flexShrink: 0,
       }}
       onMouseEnter={(e) => {
         e.currentTarget.style.backgroundColor = '#f0f0f0';
@@ -40,7 +46,7 @@ export default function ChartToolbarButton({ onClick }: ChartToolbarButtonProps)
         e.currentTarget.style.backgroundColor = 'white';
       }}
     >
-      <svg viewBox="0 0 24 24" style={{ width: '18px', height: '18px', fill: 'currentColor' }}>
+      <svg viewBox="0 0 24 24" style={{ width: '16px', height: '16px', fill: 'currentColor' }}>
         <path d="M3,3V21H21V19H5V3H3M7,17H9V10H7V17M11,17H13V6H11V17M15,17H17V13H15V17Z"/>
       </svg>
     </button>

@@ -1,0 +1,162 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@/app/(auth)/auth';
+import { db } from '@/lib/db/queries';
+import { nodesUser } from '@/lib/db/schema';
+import { eq } from 'drizzle-orm';
+import {
+  renameFolder,
+  deleteFolder,
+} from '@/lib/db/nodes-user-utils';
+
+// GET - 获取单个目录及其文档
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
+    const resolvedParams = await Promise.resolve(params);
+    const folderId = parseInt(resolvedParams.id);
+
+    if (isNaN(folderId)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid folder ID' },
+        { status: 400 }
+      );
+    }
+
+    const folder = await db.select()
+      .from(nodesUser)
+      .where(eq(nodesUser.id, folderId))
+      .limit(1);
+
+    if (folder.length === 0) {
+      return NextResponse.json(
+        { success: false, error: '目录不存在' },
+        { status: 404 }
+      );
+    }
+
+    // 检查是否是所有者（nodes_user 表只有所有者可以访问）
+    const userId = session.user.id as number;
+    if (folder[0].ownerId !== userId) {
+      return NextResponse.json(
+        { success: false, error: '没有权限访问此目录' },
+        { status: 403 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      data: folder[0],
+    });
+  } catch (error) {
+    console.error('Error fetching folder:', error);
+    return NextResponse.json(
+      { success: false, error: 'Failed to fetch folder' },
+      { status: 500 }
+    );
+  }
+}
+
+// PUT - 更新目录（重命名）
+export async function PUT(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
+    const resolvedParams = await Promise.resolve(params);
+    const folderId = parseInt(resolvedParams.id);
+
+    if (isNaN(folderId)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid folder ID' },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json();
+    const { name } = body;
+
+    if (!name || !name.trim()) {
+      return NextResponse.json(
+        { success: false, error: '目录名称不能为空' },
+        { status: 400 }
+      );
+    }
+
+    const userId = session.user.id as number;
+
+    // 重命名目录（会检查权限）
+    await renameFolder(folderId, name.trim(), userId);
+
+    // 重新获取目录
+    const updatedFolder = await db.select()
+      .from(nodesUser)
+      .where(eq(nodesUser.id, folderId))
+      .limit(1);
+
+    return NextResponse.json({ success: true, data: updatedFolder[0] });
+  } catch (error: any) {
+    console.error('Error updating folder:', error);
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to update folder' },
+      { status: 500 }
+    );
+  }
+}
+
+// DELETE - 删除目录
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
+    const resolvedParams = await Promise.resolve(params);
+    const folderId = parseInt(resolvedParams.id);
+
+    if (isNaN(folderId)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid folder ID' },
+        { status: 400 }
+      );
+    }
+
+    const userId = session.user.id as number;
+
+    // 删除目录
+    await deleteFolder(folderId, userId);
+
+    return NextResponse.json({ success: true });
+  } catch (error: any) {
+    console.error('Error deleting folder:', error);
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to delete folder' },
+      { status: 500 }
+    );
+  }
+}
+

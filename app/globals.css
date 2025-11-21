@@ -34,3 +34,166 @@ body {
     transform: scale(1) translateY(0);
   }
 }
+
+/* Quill 自定义 Blot 样式 - 仅用于编辑器内容中的图表 */
+.ql-editor .ql-chart,
+.ql-editor .ql-chart-wrapper {
+  position: relative;
+  width: 100%;
+  height: 400px; /* 设置明确的高度 */
+  min-height: 400px; /* 保留 min-height 作为最小高度 */
+  margin: 1em 0;
+  padding: 0;
+  overflow: visible;
+  display: flex; /* 使用 flex 布局 */
+  flex-direction: column; /* 垂直方向 */
+}
+
+/* 确保工具栏中的 .ql-chart 按钮不受上面样式影响 */
+.ql-toolbar .ql-chart {
+  position: static !important;
+  width: auto !important;
+  min-height: auto !important;
+  margin: 0 !important;
+  padding: 2px !important;
+}
+
+.ql-multi-column {
+  position: relative;
+  width: 100%;
+  margin: 1em 0;
+  padding: 0;
+  overflow: visible;
+}
+
+/* 确保 Quill 编辑器容器正确显示 */
+.ql-container {
+  font-family: inherit;
+  font-size: inherit;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+}
+
+.ql-toolbar {
+  border-bottom: 1px solid #ccc;
+  background: #fafafa;
+  padding: 8px;
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+  min-height: 42px;
+  box-sizing: border-box;
+}
+
+.ql-toolbar .ql-formats {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 8px;
+  vertical-align: middle;
+  height: 24px;
+}
+
+.ql-toolbar button,
+.ql-toolbar .ql-picker {
+  margin: 0 2px;
+  width: auto;
+  height: 24px;
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+
+.ql-toolbar button.ql-active {
+  background-color: #e0e0e0;
+}
+
+/* 自定义工具栏按钮样式 */
+.ql-toolbar button.ql-chart,
+.ql-toolbar button.ql-multi-column,
+.ql-toolbar button.ql-file {
+  width: 24px !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  max-height: 24px !important;
+  padding: 2px !important;
+  margin: 0 2px !important;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  background: white;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box !important;
+  line-height: 1 !important;
+  vertical-align: middle !important;
+}
+
+.ql-toolbar button.ql-chart svg,
+.ql-toolbar button.ql-multi-column svg,
+.ql-toolbar button.ql-file svg {
+  width: 16px !important;
+  height: 16px !important;
+  display: block;
+  flex-shrink: 0;
+}
+
+.ql-editor {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 15px;
+}
+
+/* 确保只有一个工具栏显示 */
+.ql-container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 确保只有一个工具栏 - 只显示第一个 */
+.ql-container > .ql-toolbar:first-of-type {
+  display: flex !important;
+  order: 1;
+}
+
+/* 强制隐藏所有其他工具栏 */
+.ql-container > .ql-toolbar:not(:first-of-type),
+.ql-container .ql-toolbar ~ .ql-toolbar,
+.ql-container .ql-toolbar:not(:first-child) {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  overflow: hidden !important;
+}
+
+/* 确保编辑器在工具栏下方 */
+.ql-container > .ql-editor {
+  order: 2;
+  flex: 1;
+}
+
+/* 防止在编辑器内容区域创建工具栏 */
+.ql-editor .ql-toolbar {
+  display: none !important;
+}
+
+/* 确保自定义工具栏按钮与原生按钮对齐 */
+.ql-toolbar .ql-formats[data-custom-toolbar-id] {
+  height: 24px;
+  line-height: 24px;
+}
+
+.ql-toolbar .ql-formats[data-custom-toolbar-id] > span {
+  height: 24px;
+  line-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}

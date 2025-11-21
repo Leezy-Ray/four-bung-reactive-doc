@@ -1,13 +1,13 @@
 'use client';
 
 import React from 'react';
-import dynamic from 'next/dynamic';
+
 import { useEffect, useRef, useCallback, useState } from 'react';
 import RichTextEditor from '@/components/RichTextEditor';
 import SaveNotification from '@/components/SaveNotification';
 import { useEditor } from './context';
 import type { ContentDelta } from '@/types/content';
-import { emptyDelta } from '@/types/content';
+
 import type { RichTextEditorHandle } from '@/components/RichTextEditor';
 
 // 定义保存的 JSON 文件格式
@@ -22,7 +22,6 @@ export default function EditorPage() {
   const { content, onSave, editorRef: contextEditorRef, documentPath } = useEditor();
   const localEditorRef = useRef<RichTextEditorHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const lastContentRef = useRef<ContentDelta | null | undefined>(undefined); // 记录上次设置的内容
   const [notification, setNotification] = useState<{ show: boolean; success: boolean; message: string }>({
     show: false,
     success: false,
@@ -35,104 +34,6 @@ export default function EditorPage() {
       contextEditorRef.current = localEditorRef.current;
     }
   }, [contextEditorRef]);
-
-  // 比较两个 ContentDelta 是否相同（深度比较）
-  const isContentEqual = (a: ContentDelta | null | undefined, b: ContentDelta | null | undefined): boolean => {
-    if (a === b) return true;
-    if (!a || !b) return false;
-    if (!a.ops || !b.ops) return false;
-    if (a.ops.length !== b.ops.length) return false;
-    
-    // 深度比较每个 op
-    for (let i = 0; i < a.ops.length; i++) {
-      const opA = a.ops[i];
-      const opB = b.ops[i];
-      
-      // 比较 insert
-      if (typeof opA.insert !== typeof opB.insert) return false;
-      
-      if (typeof opA.insert === 'string') {
-        if (opA.insert !== opB.insert) return false;
-      } else if (typeof opA.insert === 'object' && opA.insert !== null) {
-        // 对于嵌入对象，比较关键字段
-        const insertA = opA.insert as any;
-        const insertB = opB.insert as any;
-        
-        // 检查是否是文件嵌入
-        if ('file' in insertA && 'file' in insertB) {
-          const fileA = insertA.file;
-          const fileB = insertB.file;
-          if (fileA.url !== fileB.url || fileA.fileName !== fileB.fileName) {
-            return false;
-          }
-        } else if (JSON.stringify(insertA) !== JSON.stringify(insertB)) {
-          return false;
-        }
-      }
-      
-      // 比较 attributes（简化比较）
-      const attrsA = (opA as any).attributes || {};
-      const attrsB = (opB as any).attributes || {};
-      if (JSON.stringify(attrsA) !== JSON.stringify(attrsB)) {
-        return false;
-      }
-    }
-    
-    return true;
-  };
-
-  // 当编辑器引用或内容改变时，更新编辑器内容
-  useEffect(() => {
-    // 检查内容是否真的改变了
-    if (isContentEqual(content, lastContentRef.current)) {
-      return;
-    }
-    
-    // 如果编辑器当前有内容，且新内容为空或未定义，不重置（避免清空用户正在编辑的内容）
-    if ((content === null || content === undefined) && localEditorRef.current) {
-      const currentEditorContent = localEditorRef.current.getContent();
-      if (currentEditorContent && currentEditorContent.ops && currentEditorContent.ops.length > 0) {
-        // 检查当前编辑器内容是否包含实际内容（不只是换行符）
-        const hasRealContent = currentEditorContent.ops.some(op => {
-          if (typeof op.insert === 'string') {
-            return op.insert.trim() !== '';
-          }
-          return true; // 嵌入对象（文件、图表等）也算实际内容
-        });
-        if (hasRealContent) {
-          return;
-        }
-      }
-    }
-    
-    const setContentToEditor = () => {
-      if (localEditorRef.current && typeof localEditorRef.current.setContent === 'function') {
-        // 只有当 content 明确存在时才设置内容
-        // 如果 content 为 null 或 undefined，不设置（避免清空已有内容）
-        if (content !== null && content !== undefined) {
-          localEditorRef.current.setContent(content);
-          lastContentRef.current = content; // 更新记录的内容
-        } else {
-          lastContentRef.current = content; // 更新记录的内容（即使是 null/undefined）
-        }
-        return true;
-      }
-      return false;
-    };
-    
-    // 尝试立即设置内容
-    if (!setContentToEditor()) {
-      // 如果编辑器还没有准备好，等待一下再试
-      // 使用 setTimeout 延迟重试，确保编辑器已经初始化
-      const timer = setTimeout(() => {
-        setContentToEditor();
-      }, 100);
-      return () => clearTimeout(timer);
-    }
-    
-    // 如果 content === null 或 undefined，不执行任何操作（保持编辑器当前状态）
-    // 这样可以避免在切换文档或页面刷新时清空编辑器
-  }, [content]);
 
   // 保存为 JSON 文件
   const handleSaveAsFile = useCallback(() => {
@@ -290,33 +191,9 @@ export default function EditorPage() {
               if (contextEditorRef) {
                 contextEditorRef.current = element;
               }
-              // 只在编辑器为空且 content 有值时，才设置内容
-              // 避免覆盖用户正在编辑的内容（如刚插入的文件）
-              if (content !== null && content !== undefined && typeof element.getContent === 'function') {
-                setTimeout(() => {
-                  try {
-                    const currentContent = element.getContent();
-                    // 检查编辑器是否为空（只有换行符或没有内容）
-                    const isEmpty = !currentContent || 
-                      !currentContent.ops || 
-                      currentContent.ops.length === 0 ||
-                      (currentContent.ops.length === 1 && 
-                       typeof currentContent.ops[0].insert === 'string' && 
-                       currentContent.ops[0].insert.trim() === '');
-                    
-                    if (isEmpty) {
-                      if (element && typeof element.setContent === 'function') {
-                        element.setContent(content);
-                        lastContentRef.current = content; // 更新记录
-                      }
-                    }
-                  } catch (error) {
-                    console.error('[page.tsx] Error checking editor content:', error);
-                  }
-                }, 50);
-              }
             }
           }}
+          content={content}
         />
       </div>
       <div className="mt-4 flex justify-end gap-2">

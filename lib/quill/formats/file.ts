@@ -117,7 +117,7 @@ export class FileBlot extends BlockEmbed {
       domNode.appendChild(mount);
     }
 
-    const editable = quill.isEnabled();
+    const editable = (quill.root as HTMLElement).contentEditable !== 'false';
 
     const fileElement = React.createElement(FileLinkComponent, {
       id: value.id,

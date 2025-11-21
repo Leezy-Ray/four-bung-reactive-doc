@@ -29,16 +29,16 @@ export async function GET(
       );
     }
 
-    const document = await getDocumentById(documentId);
+    const docResult = await getDocumentById(documentId);
     
-    if (document.length === 0) {
+    if (docResult.data.length === 0) {
       return NextResponse.json(
         { success: false, error: 'Document not found' },
         { status: 404 }
       );
     }
     
-    return NextResponse.json({ success: true, data: document[0] });
+    return NextResponse.json({ success: true, data: docResult.data[0] });
   } catch (error) {
     console.error('Error fetching document:', error);
     return NextResponse.json(
@@ -83,7 +83,7 @@ export async function PUT(
       );
     }
     
-    const updated = await updateDocument(documentId, { content });
+    const updated = await updateDocument(documentId, { content }); // isPublic 会自动检测
     
     return NextResponse.json({ success: true, data: updated[0] });
   } catch (error) {
@@ -120,7 +120,7 @@ export async function DELETE(
       );
     }
 
-    await deleteDocument(documentId);
+    await deleteDocument(documentId); // isPublic 会自动检测
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Error deleting document:', error);

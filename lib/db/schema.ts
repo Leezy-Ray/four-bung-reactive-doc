@@ -83,21 +83,64 @@ export const users = pgTable('users', {
   index('users_email_idx').on(table.email),
 ]);
 
-// 文档表
-export const documents = pgTable('documents', {
+// 用户目录表（nodes_user，用于存储用户专属的目录）
+export const nodesUser = pgTable('nodes_user', {
   id: serial('id').primaryKey(),
-  content: jsonb('content').notNull(), // Delta JSON 格式的内容
-  ownerId: integer('owner_id').references(() => users.id, { onDelete: 'set null' }), // 文档所有者
+  name: varchar('name', { length: 200 }).notNull(), // 目录名称
+  parentId: integer('parent_id'), // 父目录ID，null表示根目录
+  ownerId: integer('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }), 
+  // ownerId 必须存在，表示这是用户专属的目录
+  documentId: integer('document_id').notNull().references(() => documentsPrivate.id, { onDelete: 'cascade' }),
+  // documentId 关联到私有文档（必须，保证数据库一致性）
+  
+  // 目录路径（便于查询）
+  path: varchar('path', { length: 500 }), // 完整路径，如 "我的文档/项目A"
+  pathSegments: jsonb('path_segments'), // 路径段数组
+  
+  level: integer('level').notNull().default(1), // 层级深度
+  sortOrder: integer('sort_order').notNull().default(0), // 排序顺序
+  
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 }, (table) => [
-  index('documents_owner_id_idx').on(table.ownerId),
+  index('nodes_user_owner_id_idx').on(table.ownerId),
+  index('nodes_user_parent_id_idx').on(table.parentId),
+  index('nodes_user_path_idx').on(table.path),
+  index('nodes_user_document_id_idx').on(table.documentId),
+  // 复合索引优化 (documentId, ownerId) 查询，用于权限检查
+  index('nodes_user_document_owner_idx').on(table.documentId, table.ownerId),
+  // 复合索引优化 (parentId, sortOrder) 查询，用于按顺序获取子节点
+  index('nodes_user_parent_sort_idx').on(table.parentId, table.sortOrder),
+  // 自引用外键约束
+  foreignKey({
+    columns: [table.parentId],
+    foreignColumns: [table.id],
+    name: 'nodes_user_parent_id_fk',
+  }).onDelete('cascade'),
 ]);
 
-// 文档权限表（方案B：编辑/查看两种权限）
+// 公共文档表
+export const documentsPublic = pgTable('documents_public', {
+  id: serial('id').primaryKey(),
+  title: varchar('title', { length: 200 }), // 文档标题
+  content: jsonb('content').notNull(), // Delta JSON 格式的内容
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// 私有文档表（用于存放用户私有文档，不包含 owner_id，通过 nodes_user.documentId 关联）
+export const documentsPrivate = pgTable('documents_private', {
+  id: serial('id').primaryKey(),
+  title: varchar('title', { length: 200 }), // 文档标题
+  content: jsonb('content').notNull(), // Delta JSON 格式的内容
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// 文档权限表（仅用于公共文档的权限管理）
 export const documentPermissions = pgTable('document_permissions', {
   id: serial('id').primaryKey(),
-  documentId: integer('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+  documentId: integer('document_id').notNull().references(() => documentsPublic.id, { onDelete: 'cascade' }),
   userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   permission: varchar('permission', { length: 20 }).notNull(), // 'edit' | 'view'
   grantedBy: integer('granted_by').references(() => users.id), // 授权人（管理员）
@@ -106,7 +149,10 @@ export const documentPermissions = pgTable('document_permissions', {
   unique().on(table.documentId, table.userId), // 每个用户对每个文档只有一种权限
   index('document_permissions_document_id_idx').on(table.documentId),
   index('document_permissions_user_id_idx').on(table.userId),
+  // 复合索引优化 (documentId, userId) 查询，这是最常见的查询模式
+  index('document_permissions_document_user_idx').on(table.documentId, table.userId),
 ]);
+
 
 // 资源表
 export const resources = pgTable('resources', {
@@ -130,16 +176,28 @@ export const resources = pgTable('resources', {
   index('resources_type_idx').on(table.type),
 ]);
 
-// 文档资源关联表
-export const documentResources = pgTable('document_resources', {
+// 文档资源关联表（支持公共和私有文档）
+export const documentResourcesPublic = pgTable('document_resources_public', {
   id: serial('id').primaryKey(),
-  documentId: integer('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+  documentId: integer('document_id').notNull().references(() => documentsPublic.id, { onDelete: 'cascade' }),
   resourceId: integer('resource_id').notNull().references(() => resources.id, { onDelete: 'cascade' }),
   positionInDelta: integer('position_in_delta'), // 在 Delta ops 中的索引位置
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (table) => [
-  index('document_resources_document_id_idx').on(table.documentId),
-  index('document_resources_resource_id_idx').on(table.resourceId),
+  index('document_resources_public_document_id_idx').on(table.documentId),
+  index('document_resources_public_resource_id_idx').on(table.resourceId),
+  unique().on(table.documentId, table.resourceId),
+]);
+
+export const documentResourcesPrivate = pgTable('document_resources_private', {
+  id: serial('id').primaryKey(),
+  documentId: integer('document_id').notNull().references(() => documentsPrivate.id, { onDelete: 'cascade' }),
+  resourceId: integer('resource_id').notNull().references(() => resources.id, { onDelete: 'cascade' }),
+  positionInDelta: integer('position_in_delta'), // 在 Delta ops 中的索引位置
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => [
+  index('document_resources_private_document_id_idx').on(table.documentId),
+  index('document_resources_private_resource_id_idx').on(table.resourceId),
   unique().on(table.documentId, table.resourceId),
 ]);
 
@@ -152,12 +210,16 @@ export const nodes = pgTable('nodes', {
   sortOrder: integer('sort_order').notNull().default(0), // 排序顺序，同级节点按此字段排序
   path: varchar('path', { length: 500 }), // 完整路径，如 "介绍/配置环境"，自动生成
   pathSegments: jsonb('path_segments'), // 路径段数组，如 ["介绍", "配置环境"]，便于查询
-  documentId: integer('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }), // 关联到 documents 表（每个节点必须有 document）
+  documentId: integer('document_id').notNull().references(() => documentsPublic.id, { onDelete: 'cascade' }), // 关联到公共文档
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 }, (table) => [
   index('nodes_parent_id_idx').on(table.parentId),
   index('nodes_path_idx').on(table.path),
+  // 添加 documentId 索引优化节点-文档关联查询
+  index('nodes_document_id_idx').on(table.documentId),
+  // 复合索引优化 (parentId, sortOrder) 查询，用于按顺序获取子节点
+  index('nodes_parent_sort_idx').on(table.parentId, table.sortOrder),
   // 移除了唯一约束，允许同一 parentId 下有相同的 title（只要 document_id 不同即可）
   // 自引用外键约束
   foreignKey({
@@ -170,8 +232,8 @@ export const nodes = pgTable('nodes', {
 // ========== 关系定义 ==========
 
 export const usersRelations = relations(users, ({ many }) => ({
-  ownedDocuments: many(documents, {
-    relationName: 'documentOwner',
+  ownedNodesUser: many(nodesUser, {
+    relationName: 'nodesUserOwner',
   }),
   documentPermissions: many(documentPermissions, {
     relationName: 'permissionUser',
@@ -181,48 +243,60 @@ export const usersRelations = relations(users, ({ many }) => ({
   }),
 }));
 
-export const documentsRelations = relations(documents, ({ one, many }) => ({
+export const nodesUserRelations = relations(nodesUser, ({ one, many }) => ({
   owner: one(users, {
-    fields: [documents.ownerId],
+    fields: [nodesUser.ownerId],
     references: [users.id],
-    relationName: 'documentOwner',
+    relationName: 'nodesUserOwner',
   }),
-  node: one(nodes, {
-    fields: [documents.id],
-    references: [nodes.documentId],
+  parent: one(nodesUser, {
+    fields: [nodesUser.parentId],
+    references: [nodesUser.id],
+    relationName: 'parentToChildren',
   }),
-  documentResources: many(documentResources),
-  permissions: many(documentPermissions),
+  children: many(nodesUser, {
+    relationName: 'parentToChildren',
+  }),
+  document: one(documentsPrivate, {
+    fields: [nodesUser.documentId],
+    references: [documentsPrivate.id],
+  }),
 }));
 
-export const documentPermissionsRelations = relations(documentPermissions, ({ one }) => ({
-  document: one(documents, {
-    fields: [documentPermissions.documentId],
-    references: [documents.id],
-  }),
-  user: one(users, {
-    fields: [documentPermissions.userId],
-    references: [users.id],
-    relationName: 'permissionUser',
-  }),
-  granter: one(users, {
-    fields: [documentPermissions.grantedBy],
-    references: [users.id],
-    relationName: 'permissionGranter',
-  }),
+export const documentsPublicRelations = relations(documentsPublic, ({ many }) => ({
+  documentResources: many(documentResourcesPublic),
+  permissions: many(documentPermissions),
+  nodes: many(nodes),
+}));
+
+export const documentsPrivateRelations = relations(documentsPrivate, ({ many }) => ({
+  documentResources: many(documentResourcesPrivate),
+  nodesUser: many(nodesUser),
 }));
 
 export const resourcesRelations = relations(resources, ({ many }) => ({
-  documentResources: many(documentResources),
+  documentResourcesPublic: many(documentResourcesPublic),
+  documentResourcesPrivate: many(documentResourcesPrivate),
 }));
 
-export const documentResourcesRelations = relations(documentResources, ({ one }) => ({
-  document: one(documents, {
-    fields: [documentResources.documentId],
-    references: [documents.id],
+export const documentResourcesPublicRelations = relations(documentResourcesPublic, ({ one }) => ({
+  document: one(documentsPublic, {
+    fields: [documentResourcesPublic.documentId],
+    references: [documentsPublic.id],
   }),
   resource: one(resources, {
-    fields: [documentResources.resourceId],
+    fields: [documentResourcesPublic.resourceId],
+    references: [resources.id],
+  }),
+}));
+
+export const documentResourcesPrivateRelations = relations(documentResourcesPrivate, ({ one }) => ({
+  document: one(documentsPrivate, {
+    fields: [documentResourcesPrivate.documentId],
+    references: [documentsPrivate.id],
+  }),
+  resource: one(resources, {
+    fields: [documentResourcesPrivate.resourceId],
     references: [resources.id],
   }),
 }));
@@ -236,22 +310,48 @@ export const nodesRelations = relations(nodes, ({ one, many }) => ({
   children: many(nodes, {
     relationName: 'parentToChildren',
   }),
-  document: one(documents, {
+  document: one(documentsPublic, {
     fields: [nodes.documentId],
-    references: [documents.id],
+    references: [documentsPublic.id],
+  }),
+}));
+
+export const documentPermissionsRelations = relations(documentPermissions, ({ one }) => ({
+  document: one(documentsPublic, {
+    fields: [documentPermissions.documentId],
+    references: [documentsPublic.id],
+  }),
+  user: one(users, {
+    fields: [documentPermissions.userId],
+    references: [users.id],
+    relationName: 'permissionUser',
+  }),
+  granter: one(users, {
+    fields: [documentPermissions.grantedBy],
+    references: [users.id],
+    relationName: 'permissionGranter',
   }),
 }));
 
 // ========== TypeScript 类型导出 ==========
 
-export type Document = typeof documents.$inferSelect;
-export type NewDocument = typeof documents.$inferInsert;
+export type DocumentPublic = typeof documentsPublic.$inferSelect;
+export type NewDocumentPublic = typeof documentsPublic.$inferInsert;
+
+export type DocumentPrivate = typeof documentsPrivate.$inferSelect;
+export type NewDocumentPrivate = typeof documentsPrivate.$inferInsert;
+
+export type DocumentPermission = typeof documentPermissions.$inferSelect;
+export type NewDocumentPermission = typeof documentPermissions.$inferInsert;
 
 export type Resource = typeof resources.$inferSelect;
 export type NewResource = typeof resources.$inferInsert;
 
-export type DocumentResource = typeof documentResources.$inferSelect;
-export type NewDocumentResource = typeof documentResources.$inferInsert;
+export type DocumentResourcePublic = typeof documentResourcesPublic.$inferSelect;
+export type NewDocumentResourcePublic = typeof documentResourcesPublic.$inferInsert;
+
+export type DocumentResourcePrivate = typeof documentResourcesPrivate.$inferSelect;
+export type NewDocumentResourcePrivate = typeof documentResourcesPrivate.$inferInsert;
 
 export type Node = typeof nodes.$inferSelect;
 export type NewNode = typeof nodes.$inferInsert;
@@ -259,5 +359,5 @@ export type NewNode = typeof nodes.$inferInsert;
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
-export type DocumentPermission = typeof documentPermissions.$inferSelect;
-export type NewDocumentPermission = typeof documentPermissions.$inferInsert;
+export type NodesUser = typeof nodesUser.$inferSelect;
+export type NewNodesUser = typeof nodesUser.$inferInsert;

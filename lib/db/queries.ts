@@ -14,16 +14,23 @@ import {
   NewFactorValue,
   FutureMetricName,
   NewFutureMetricName,
-  documents,
+  documentsPublic,
+  documentsPrivate,
   resources,
-  documentResources,
+  documentResourcesPublic,
+  documentResourcesPrivate,
   nodes,
-  Document,
-  NewDocument,
+  nodesUser,
+  DocumentPublic,
+  NewDocumentPublic,
+  DocumentPrivate,
+  NewDocumentPrivate,
   Resource,
   NewResource,
-  DocumentResource,
-  NewDocumentResource,
+  DocumentResourcePublic,
+  NewDocumentResourcePublic,
+  DocumentResourcePrivate,
+  NewDocumentResourcePrivate,
   Node,
   NewNode,
   users,
@@ -49,7 +56,7 @@ const client = postgres(process.env.DATABASE_URL!);
 export const db = drizzle(client);
 
 // 导出表定义供事务使用
-export { documents, nodes, files };
+export { documentsPublic, documentsPrivate, nodes, files };
 
 // 期货数据表操作
 export async function getAllFutureData() {
@@ -251,21 +258,70 @@ export async function deleteFutureMetricName(id: number) {
 
 // ========== 文档系统查询函数 ==========
 
-// 文档操作
-export async function getDocumentById(id: number) {
-  return await db.select().from(documents).where(eq(documents.id, id)).limit(1);
+// 文档操作（支持公共和私有文档）
+export async function getDocumentById(id: number, isPublic?: boolean) {
+  // 如果没有指定 isPublic，先尝试公共文档，再尝试私有文档
+  if (isPublic === undefined) {
+    const publicDoc = await db.select().from(documentsPublic).where(eq(documentsPublic.id, id)).limit(1);
+    if (publicDoc.length > 0) {
+      return { data: publicDoc, isPublic: true };
+    }
+    const privateDoc = await db.select().from(documentsPrivate).where(eq(documentsPrivate.id, id)).limit(1);
+    if (privateDoc.length > 0) {
+      return { data: privateDoc, isPublic: false };
+    }
+    return { data: [], isPublic: undefined };
+  }
+  
+  if (isPublic) {
+    const result = await db.select().from(documentsPublic).where(eq(documentsPublic.id, id)).limit(1);
+    return { data: result, isPublic: true };
+  } else {
+    const result = await db.select().from(documentsPrivate).where(eq(documentsPrivate.id, id)).limit(1);
+    return { data: result, isPublic: false };
+  }
 }
 
-export async function createDocument(data: NewDocument) {
-  return await db.insert(documents).values(data).returning();
+export async function createDocument(data: NewDocumentPublic | NewDocumentPrivate, isPublic: boolean) {
+  if (isPublic) {
+    return await db.insert(documentsPublic).values(data as NewDocumentPublic).returning();
+  } else {
+    return await db.insert(documentsPrivate).values(data as NewDocumentPrivate).returning();
+  }
 }
 
-export async function updateDocument(id: number, data: Partial<NewDocument>) {
-  return await db.update(documents).set({ ...data, updatedAt: new Date() }).where(eq(documents.id, id)).returning();
+export async function updateDocument(id: number, data: Partial<NewDocumentPublic | NewDocumentPrivate>, isPublic?: boolean) {
+  // 如果没有指定 isPublic，先查找文档类型
+  if (isPublic === undefined) {
+    const docResult = await getDocumentById(id);
+    if (docResult.data.length === 0) {
+      throw new Error('Document not found');
+    }
+    isPublic = docResult.isPublic!;
+  }
+  
+  if (isPublic) {
+    return await db.update(documentsPublic).set({ ...data, updatedAt: new Date() }).where(eq(documentsPublic.id, id)).returning();
+  } else {
+    return await db.update(documentsPrivate).set({ ...data, updatedAt: new Date() }).where(eq(documentsPrivate.id, id)).returning();
+  }
 }
 
-export async function deleteDocument(id: number) {
-  return await db.delete(documents).where(eq(documents.id, id)).returning();
+export async function deleteDocument(id: number, isPublic?: boolean) {
+  // 如果没有指定 isPublic，先查找文档类型
+  if (isPublic === undefined) {
+    const docResult = await getDocumentById(id);
+    if (docResult.data.length === 0) {
+      throw new Error('Document not found');
+    }
+    isPublic = docResult.isPublic!;
+  }
+  
+  if (isPublic) {
+    return await db.delete(documentsPublic).where(eq(documentsPublic.id, id)).returning();
+  } else {
+    return await db.delete(documentsPrivate).where(eq(documentsPrivate.id, id)).returning();
+  }
 }
 
 // 节点操作
@@ -273,10 +329,10 @@ export async function getNodeById(id: number) {
   const result = await db
     .select({
       node: nodes,
-      document: documents,
+      document: documentsPublic,
     })
     .from(nodes)
-    .leftJoin(documents, eq(nodes.documentId, documents.id))
+    .leftJoin(documentsPublic, eq(nodes.documentId, documentsPublic.id))
     .where(eq(nodes.id, id))
     .limit(1);
   
@@ -303,38 +359,12 @@ export async function getParentLevelByNodeId(nodeId: number) {
  * @param userId 用户ID，如果提供则只返回该用户的节点
  */
 export async function getRootNodes(userId?: number) {
-  if (userId) {
-    // 只返回属于该用户的根节点（通过文档的 ownerId 过滤）
-    return await db
-      .select({
-        id: nodes.id,
-        title: nodes.title,
-        parentId: nodes.parentId,
-        level: nodes.level,
-        sortOrder: nodes.sortOrder,
-        path: nodes.path,
-        pathSegments: nodes.pathSegments,
-        documentId: nodes.documentId,
-        createdAt: nodes.createdAt,
-        updatedAt: nodes.updatedAt,
-      })
-      .from(nodes)
-      .innerJoin(documents, eq(nodes.documentId, documents.id))
-      .where(
-        and(
-          isNull(nodes.parentId),
-          eq(documents.ownerId, userId)
-        )
-      )
-      .orderBy(asc(nodes.sortOrder));
-  } else {
-    // 如果没有提供 userId，返回所有根节点（向后兼容）
-    return await db
-      .select()
-      .from(nodes)
-      .where(isNull(nodes.parentId))
-      .orderBy(asc(nodes.sortOrder));
-  }
+  // 公共目录节点（nodes 表关联 documentsPublic，不需要 ownerId 过滤）
+  return await db
+    .select()
+    .from(nodes)
+    .where(isNull(nodes.parentId))
+    .orderBy(asc(nodes.sortOrder));
 }
 
 /**
@@ -343,38 +373,12 @@ export async function getRootNodes(userId?: number) {
  * @param userId 用户ID，如果提供则只返回属于该用户的节点
  */
 export async function getChildrenNodes(parentId: number, userId?: number) {
-  if (userId) {
-    // 只返回属于该用户的子节点
-    return await db
-      .select({
-        id: nodes.id,
-        title: nodes.title,
-        parentId: nodes.parentId,
-        level: nodes.level,
-        sortOrder: nodes.sortOrder,
-        path: nodes.path,
-        pathSegments: nodes.pathSegments,
-        documentId: nodes.documentId,
-        createdAt: nodes.createdAt,
-        updatedAt: nodes.updatedAt,
-      })
-      .from(nodes)
-      .innerJoin(documents, eq(nodes.documentId, documents.id))
-      .where(
-        and(
-          eq(nodes.parentId, parentId),
-          eq(documents.ownerId, userId)
-        )
-      )
-      .orderBy(asc(nodes.sortOrder));
-  } else {
-    // 如果没有提供 userId，返回所有子节点（向后兼容）
-    return await db
-      .select()
-      .from(nodes)
-      .where(eq(nodes.parentId, parentId))
-      .orderBy(asc(nodes.sortOrder));
-  }
+  // 公共目录节点（nodes 表关联 documentsPublic，不需要 ownerId 过滤）
+  return await db
+    .select()
+    .from(nodes)
+    .where(eq(nodes.parentId, parentId))
+    .orderBy(asc(nodes.sortOrder));
 }
 
 export async function getNodeByPath(path: string) {
@@ -424,13 +428,13 @@ export async function deleteNode(id: number) {
     .from(nodes)
     .where(inArray(nodes.id, allNodeIds));
   
-  // 删除所有关联的文档
+  // 删除所有关联的公共文档（nodes 表关联 documentsPublic）
   const documentIds = nodesToDelete
     .map(n => n.documentId)
     .filter((id): id is number => id !== null);
   
   if (documentIds.length > 0) {
-    await db.delete(documents).where(inArray(documents.id, documentIds));
+    await db.delete(documentsPublic).where(inArray(documentsPublic.id, documentIds));
   }
   
   // 删除节点（级联删除会自动处理子节点，但我们已经显式删除了文档）
@@ -439,110 +443,131 @@ export async function deleteNode(id: number) {
 
 /**
  * 递归获取节点树（包含文档内容）
+ * 优化版本：一次性查询所有节点，在内存中构建树结构，避免 N+1 查询问题
  * @param parentId 父节点ID，null表示根节点
  * @param userId 用户ID，如果提供则只返回属于该用户的节点
  */
 export async function getNodeTree(parentId: number | null = null, userId?: number): Promise<any[]> {
-  let items;
+  // 一次性查询所有节点和文档（避免递归查询）
+  const allItems = await db
+    .select({
+      node: nodes,
+      document: documentsPublic,
+    })
+    .from(nodes)
+    .leftJoin(documentsPublic, eq(nodes.documentId, documentsPublic.id))
+    .orderBy(asc(nodes.sortOrder));
   
-  if (userId) {
-    // 只返回属于该用户的节点
-    items = await db
-      .select({
-        node: nodes,
-        document: documents,
-      })
-      .from(nodes)
-      .innerJoin(documents, eq(nodes.documentId, documents.id))
-      .where(
-        and(
-          parentId === null ? isNull(nodes.parentId) : eq(nodes.parentId, parentId),
-          eq(documents.ownerId, userId)
-        )
-      )
-      .orderBy(asc(nodes.sortOrder));
-  } else {
-    // 如果没有提供 userId，返回所有节点（向后兼容）
-    items = await db
-      .select({
-        node: nodes,
-        document: documents,
-      })
-      .from(nodes)
-      .leftJoin(documents, eq(nodes.documentId, documents.id))
-      .where(parentId === null ? isNull(nodes.parentId) : eq(nodes.parentId, parentId))
-      .orderBy(asc(nodes.sortOrder));
-  }
+  // 在内存中构建树结构
+  const nodeMap = new Map<number, any>();
+  const rootNodes: any[] = [];
   
-  const result: any[] = [];
-  for (const item of items) {
-    const children = await getNodeTree(item.node.id, userId);
-    result.push({
+  // 第一遍：创建所有节点的映射
+  allItems.forEach(item => {
+    nodeMap.set(item.node.id, {
       id: item.node.id,
       title: item.node.title,
       level: item.node.level,
+      parentId: item.node.parentId,
       content: item.document?.content || null,
-      children: children.length > 0 ? children : undefined,
+      children: [],
     });
+  });
+  
+  // 第二遍：构建父子关系
+  allItems.forEach(item => {
+    const nodeObj = nodeMap.get(item.node.id)!;
+    if (item.node.parentId === null) {
+      rootNodes.push(nodeObj);
+    } else {
+      const parent = nodeMap.get(item.node.parentId);
+      if (parent) {
+        parent.children.push(nodeObj);
+      }
+    }
+  });
+  
+  // 如果指定了 parentId，返回该节点的子节点树
+  if (parentId !== null) {
+    const targetNode = nodeMap.get(parentId);
+    return targetNode ? targetNode.children : [];
   }
-  return result;
+  
+  // 清理空的 children 数组
+  const cleanTree = (nodes: any[]): any[] => {
+    return nodes.map(node => ({
+      ...node,
+      children: node.children.length > 0 ? cleanTree(node.children) : undefined,
+    }));
+  };
+  
+  return cleanTree(rootNodes);
 }
 
 /**
  * 递归获取节点树结构（不包含文档内容，轻量级）
+ * 优化版本：一次性查询所有节点，在内存中构建树结构，避免 N+1 查询问题
  * @param parentId 父节点ID，null表示根节点
  * @param userId 用户ID，如果提供则只返回属于该用户的节点
  */
 export async function getNodeTreeStructure(parentId: number | null = null, userId?: number): Promise<any[]> {
-  let items;
+  // 一次性查询所有节点（避免递归查询）
+  const allNodes = await db
+    .select({
+      id: nodes.id,
+      title: nodes.title,
+      level: nodes.level,
+      parentId: nodes.parentId,
+      documentId: nodes.documentId,
+      sortOrder: nodes.sortOrder,
+    })
+    .from(nodes)
+    .orderBy(asc(nodes.sortOrder));
   
-  if (userId) {
-    // 只返回属于该用户的节点
-    items = await db
-      .select({
-        id: nodes.id,
-        title: nodes.title,
-        level: nodes.level,
-        parentId: nodes.parentId,
-        documentId: nodes.documentId,
-      })
-      .from(nodes)
-      .innerJoin(documents, eq(nodes.documentId, documents.id))
-      .where(
-        and(
-          parentId === null ? isNull(nodes.parentId) : eq(nodes.parentId, parentId),
-          eq(documents.ownerId, userId)
-        )
-      )
-      .orderBy(asc(nodes.sortOrder));
-  } else {
-    // 如果没有提供 userId，返回所有节点（向后兼容）
-    items = await db
-      .select({
-        id: nodes.id,
-        title: nodes.title,
-        level: nodes.level,
-        parentId: nodes.parentId,
-        documentId: nodes.documentId,
-      })
-      .from(nodes)
-      .where(parentId === null ? isNull(nodes.parentId) : eq(nodes.parentId, parentId))
-      .orderBy(asc(nodes.sortOrder));
-  }
+  // 在内存中构建树结构
+  const nodeMap = new Map<number, any>();
+  const rootNodes: any[] = [];
   
-  const result: any[] = [];
-  for (const item of items) {
-    const children = await getNodeTreeStructure(item.id, userId);
-    result.push({
-      id: item.id,
-      title: item.title,
-      level: item.level,
-      documentId: item.documentId, // 包含 documentId
-      content: item.documentId ? undefined : null, // 有 documentId 时设为 undefined（表示可能有内容），没有时为 null
-      children: children.length > 0 ? children : undefined,
+  // 第一遍：创建所有节点的映射
+  allNodes.forEach(node => {
+    nodeMap.set(node.id, {
+      id: node.id,
+      title: node.title,
+      level: node.level,
+      documentId: node.documentId,
+      content: node.documentId ? undefined : null, // 有 documentId 时设为 undefined（表示可能有内容），没有时为 null
+      children: [],
     });
+  });
+  
+  // 第二遍：构建父子关系
+  allNodes.forEach(node => {
+    const nodeObj = nodeMap.get(node.id)!;
+    if (node.parentId === null) {
+      rootNodes.push(nodeObj);
+    } else {
+      const parent = nodeMap.get(node.parentId);
+      if (parent) {
+        parent.children.push(nodeObj);
+      }
+    }
+  });
+  
+  // 如果指定了 parentId，返回该节点的子节点树
+  if (parentId !== null) {
+    const targetNode = nodeMap.get(parentId);
+    return targetNode ? targetNode.children : [];
   }
-  return result;
+  
+  // 清理空的 children 数组
+  const cleanTree = (nodes: any[]): any[] => {
+    return nodes.map(node => ({
+      ...node,
+      children: node.children.length > 0 ? cleanTree(node.children) : undefined,
+    }));
+  };
+  
+  return cleanTree(rootNodes);
 }
 
 // 资源操作
@@ -562,24 +587,43 @@ export async function deleteResource(id: number) {
   return await db.delete(resources).where(eq(resources.id, id)).returning();
 }
 
-// 文档资源关联操作
-export async function getDocumentResources(documentId: number) {
-  return await db
-    .select({
-      documentResource: documentResources,
-      resource: resources,
-    })
-    .from(documentResources)
-    .innerJoin(resources, eq(documentResources.resourceId, resources.id))
-    .where(eq(documentResources.documentId, documentId));
+// 文档资源关联操作（支持公共和私有文档）
+export async function getDocumentResources(documentId: number, isPublic: boolean) {
+  if (isPublic) {
+    return await db
+      .select({
+        documentResource: documentResourcesPublic,
+        resource: resources,
+      })
+      .from(documentResourcesPublic)
+      .innerJoin(resources, eq(documentResourcesPublic.resourceId, resources.id))
+      .where(eq(documentResourcesPublic.documentId, documentId));
+  } else {
+    return await db
+      .select({
+        documentResource: documentResourcesPrivate,
+        resource: resources,
+      })
+      .from(documentResourcesPrivate)
+      .innerJoin(resources, eq(documentResourcesPrivate.resourceId, resources.id))
+      .where(eq(documentResourcesPrivate.documentId, documentId));
+  }
 }
 
-export async function createDocumentResource(data: NewDocumentResource) {
-  return await db.insert(documentResources).values(data).returning();
+export async function createDocumentResource(data: NewDocumentResourcePublic | NewDocumentResourcePrivate, isPublic: boolean) {
+  if (isPublic) {
+    return await db.insert(documentResourcesPublic).values(data as NewDocumentResourcePublic).returning();
+  } else {
+    return await db.insert(documentResourcesPrivate).values(data as NewDocumentResourcePrivate).returning();
+  }
 }
 
-export async function deleteDocumentResource(id: number) {
-  return await db.delete(documentResources).where(eq(documentResources.id, id)).returning();
+export async function deleteDocumentResource(id: number, isPublic: boolean) {
+  if (isPublic) {
+    return await db.delete(documentResourcesPublic).where(eq(documentResourcesPublic.id, id)).returning();
+  } else {
+    return await db.delete(documentResourcesPrivate).where(eq(documentResourcesPrivate.id, id)).returning();
+  }
 }
 
 // ========== 用户相关操作 ==========
@@ -608,15 +652,36 @@ export async function getAllUsers() {
 }
 
 export async function getAllDocuments() {
-  return await db
+  // 获取所有公共文档
+  const publicDocsRaw = await db
     .select({
-      id: documents.id,
-      ownerId: documents.ownerId,
-      createdAt: documents.createdAt,
-      updatedAt: documents.updatedAt,
+      id: documentsPublic.id,
+      createdAt: documentsPublic.createdAt,
+      updatedAt: documentsPublic.updatedAt,
     })
-    .from(documents)
-    .orderBy(desc(documents.updatedAt));
+    .from(documentsPublic)
+    .orderBy(desc(documentsPublic.updatedAt));
+  
+  // 获取所有私有文档
+  const privateDocsRaw = await db
+    .select({
+      id: documentsPrivate.id,
+      createdAt: documentsPrivate.createdAt,
+      updatedAt: documentsPrivate.updatedAt,
+    })
+    .from(documentsPrivate)
+    .orderBy(desc(documentsPrivate.updatedAt));
+  
+  // 添加 isPublic 标记并合并
+  const publicDocs = publicDocsRaw.map(doc => ({ ...doc, isPublic: true as const }));
+  const privateDocs = privateDocsRaw.map(doc => ({ ...doc, isPublic: false as const }));
+  
+  // 合并并排序
+  return [...publicDocs, ...privateDocs].sort((a, b) => {
+    const dateA = a.updatedAt instanceof Date ? a.updatedAt : new Date(a.updatedAt);
+    const dateB = b.updatedAt instanceof Date ? b.updatedAt : new Date(b.updatedAt);
+    return dateB.getTime() - dateA.getTime();
+  });
 }
 
 export async function createUser(email: string, password: string, name?: string, role: "user" | "admin" = "user") {
@@ -676,22 +741,98 @@ export async function getDocumentPermission(
   return (permission?.permission as "edit" | "view") || null;
 }
 
+/**
+ * 优化版本：一次性查询文档类型和权限信息，减少数据库往返
+ */
 export async function isDocumentOwner(
   documentId: number,
-  userId: number
+  userId: number,
+  isPublic?: boolean
 ): Promise<boolean> {
-  const [document] = await db
-    .select()
-    .from(documents)
-    .where(
-      and(
-        eq(documents.id, documentId),
-        eq(documents.ownerId, userId)
-      )
-    )
-    .limit(1);
+  // 如果没有指定 isPublic，先查找文档类型
+  if (isPublic === undefined) {
+    const docResult = await getDocumentById(documentId);
+    if (docResult.data.length === 0) {
+      return false;
+    }
+    isPublic = docResult.isPublic!;
+  }
   
-  return !!document;
+  // 公共文档没有 ownerId，需要通过权限表检查
+  if (isPublic) {
+    // 检查是否有编辑权限
+    const permission = await getDocumentPermission(documentId, userId);
+    return permission === 'edit';
+  } else {
+    // 私有文档通过 nodes_user 表的 ownerId 检查
+    const [nodeUser] = await db
+      .select()
+      .from(nodesUser)
+      .where(
+        and(
+          eq(nodesUser.documentId, documentId),
+          eq(nodesUser.ownerId, userId)
+        )
+      )
+      .limit(1);
+    
+    return !!nodeUser;
+  }
+}
+
+/**
+ * 优化版本：一次性获取文档权限信息（包括文档类型和权限）
+ * 减少数据库查询次数
+ */
+export async function getDocumentPermissionOptimized(
+  documentId: number,
+  userId: number
+): Promise<{ permission: "edit" | "view" | "none"; isPublic: boolean }> {
+  // 并行查询文档类型和权限信息
+  const [publicDoc, privateDoc, permission] = await Promise.all([
+    db.select().from(documentsPublic).where(eq(documentsPublic.id, documentId)).limit(1),
+    db.select().from(documentsPrivate).where(eq(documentsPrivate.id, documentId)).limit(1),
+    db
+      .select()
+      .from(documentPermissions)
+      .where(
+        and(
+          eq(documentPermissions.documentId, documentId),
+          eq(documentPermissions.userId, userId)
+        )
+      )
+      .limit(1),
+  ]);
+  
+  const isPublic = publicDoc.length > 0;
+  
+  // 如果是公共文档，检查权限表
+  if (isPublic) {
+    if (permission.length > 0) {
+      return { permission: permission[0].permission as "edit" | "view", isPublic: true };
+    }
+    return { permission: "none", isPublic: true };
+  }
+  
+  // 如果是私有文档，检查是否是所有者
+  if (privateDoc.length > 0) {
+    const [nodeUser] = await db
+      .select()
+      .from(nodesUser)
+      .where(
+        and(
+          eq(nodesUser.documentId, documentId),
+          eq(nodesUser.ownerId, userId)
+        )
+      )
+      .limit(1);
+    
+    if (nodeUser) {
+      return { permission: "edit", isPublic: false };
+    }
+  }
+  
+  return { permission: "none", isPublic: false };
 }
 
 export async function grantDocumentPermission({
@@ -796,68 +937,26 @@ export async function getAllDescendantDocumentIds(nodeId: number): Promise<numbe
  * @returns 用户的"我的文档"根节点
  */
 export async function ensureUserMyDocumentsNode(userId: number) {
-  // 首先查找用户是否已经有"我的文档"根节点
-  // 通过查找：parentId 为 null，且关联的文档的 ownerId 是该用户，且 title 为"我的文档"
-  const existingNodes = await db
-    .select({
-      node: nodes,
-      document: documents,
-    })
-    .from(nodes)
-    .leftJoin(documents, eq(nodes.documentId, documents.id))
+  // 检查是否已经存在"我的文档"根目录（nodes_user 表）
+  const existingFolders = await db
+    .select()
+    .from(nodesUser)
     .where(
       and(
-        isNull(nodes.parentId),
-        eq(documents.ownerId, userId),
-        eq(nodes.title, '我的文档')
+        isNull(nodesUser.parentId),
+        eq(nodesUser.ownerId, userId),
+        eq(nodesUser.name, '我的文档')
       )
     )
     .limit(1);
   
-  if (existingNodes.length > 0 && existingNodes[0].node) {
-    return existingNodes[0].node;
+  if (existingFolders.length > 0) {
+    return existingFolders[0];
   }
   
-  // 如果不存在，创建"我的文档"根节点
-  const { emptyDelta } = await import('@/types/content');
-  
-  // 使用事务确保 document 和 node 的创建是原子性的
-  const result = await db.transaction(async (tx) => {
-    // 1. 创建文档（设置所有者为当前用户）
-    const [document] = await tx
-      .insert(documents)
-      .values({
-        content: emptyDelta,
-        ownerId: userId,
-      })
-      .returning();
-    
-    if (!document || !document.id) {
-      throw new Error('Failed to create document for "我的文档"');
-    }
-    
-    // 2. 创建根节点
-    const [node] = await tx
-      .insert(nodes)
-      .values({
-        title: '我的文档',
-        parentId: null,
-        level: 1,
-        sortOrder: 0,
-        documentId: document.id,
-        path: '我的文档',
-        pathSegments: ['我的文档'],
-      })
-      .returning();
-    
-    if (!node) {
-      throw new Error('Failed to create "我的文档" node');
-    }
-    
-    return node;
-  });
-  
-  return result;
+  // 如果不存在，创建"我的文档"根目录（使用 nodes-user-utils）
+  const { createUserDefaultRoot } = await import('@/lib/db/nodes-user-utils');
+  return await createUserDefaultRoot(userId);
 }
 
 /**
@@ -866,20 +965,20 @@ export async function ensureUserMyDocumentsNode(userId: number) {
  * @returns 节点ID，如果不存在则返回null
  */
 export async function getUserMyDocumentsNodeId(userId: number): Promise<number | null> {
+  // 从 nodes_user 表获取"我的文档"根目录ID
   const result = await db
     .select({
-      nodeId: nodes.id,
+      folderId: nodesUser.id,
     })
-    .from(nodes)
-    .leftJoin(documents, eq(nodes.documentId, documents.id))
+    .from(nodesUser)
     .where(
       and(
-        isNull(nodes.parentId),
-        eq(documents.ownerId, userId),
-        eq(nodes.title, '我的文档')
+        isNull(nodesUser.parentId),
+        eq(nodesUser.ownerId, userId),
+        eq(nodesUser.name, '我的文档')
       )
     )
     .limit(1);
   
-  return result.length > 0 ? result[0].nodeId : null;
+  return result.length > 0 ? result[0].folderId : null;
 }

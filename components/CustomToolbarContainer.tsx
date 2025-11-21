@@ -29,18 +29,52 @@ function CustomToolbarContainer({
   // 获取 toolbar 容器
   const getToolbarContainer = () => {
     if (!quillInstance?.getModule) {
+      console.warn('CustomToolbarContainer: quillInstance.getModule is not available');
       return null;
     }
     const toolbarModule = quillInstance.getModule('toolbar') as { container?: HTMLElement } | null;
-    return toolbarModule?.container || null;
+    if (!toolbarModule) {
+      console.warn('CustomToolbarContainer: toolbar module not found');
+      return null;
+    }
+    if (!toolbarModule.container) {
+      console.warn('CustomToolbarContainer: toolbar container not found');
+      return null;
+    }
+    
+    // 确保只使用第一个工具栏容器
+    const container = toolbarModule.container;
+    const containerParent = container.parentElement;
+    if (containerParent) {
+      // 检查是否有多个工具栏
+      const allToolbars = containerParent.querySelectorAll('.ql-toolbar');
+      if (allToolbars.length > 1) {
+        console.warn(`CustomToolbarContainer: Found ${allToolbars.length} toolbars, using the first one`);
+        // 隐藏其他工具栏
+        allToolbars.forEach((toolbar, index) => {
+          if (index > 0) {
+            (toolbar as HTMLElement).style.display = 'none';
+          }
+        });
+      }
+    }
+    
+    return container;
   };
 
   // 在 useEffect 中处理按钮创建和渲染
   useEffect(() => {
-    const toolbar = getToolbarContainer();
-    if (!toolbar) {
+    if (!quillInstance) {
       return;
     }
+
+    // 延迟执行，确保 Quill 完全初始化
+    const timeoutId = setTimeout(() => {
+      const toolbar = getToolbarContainer();
+      if (!toolbar) {
+        console.warn('CustomToolbarContainer: Toolbar container not found');
+        return;
+      }
 
     // 初始化编辑模式状态
     setIsEditMode(quillInstance.isEnabled());
@@ -122,6 +156,9 @@ function CustomToolbarContainer({
         container.style.display = 'inline-flex';
         container.style.alignItems = 'center';
         container.style.justifyContent = 'center';
+        container.style.height = '24px';
+        container.style.lineHeight = '24px';
+        container.style.verticalAlign = 'middle';
 
         group.appendChild(container);
         toolbar.appendChild(group);
@@ -143,8 +180,9 @@ function CustomToolbarContainer({
         })
       );
     });
+    }, 0);
 
-
+    
   }, [quillInstance, isEditMode]);
 
 

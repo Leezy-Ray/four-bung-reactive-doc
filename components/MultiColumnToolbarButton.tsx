@@ -20,10 +20,12 @@ export default function MultiColumnToolbarButton({ onClick }: MultiColumnToolbar
       title="插入多列布局"
       aria-label="插入多列布局"
       style={{
-        width: '28px',
-        height: '28px',
-        padding: '4px',
-        margin: '0 4px',
+        width: '24px',
+        height: '24px',
+        minHeight: '24px',
+        maxHeight: '24px',
+        padding: '2px',
+        margin: '0 2px',
         border: '1px solid #ccc',
         borderRadius: '3px',
         background: 'white',
@@ -32,6 +34,10 @@ export default function MultiColumnToolbarButton({ onClick }: MultiColumnToolbar
         alignItems: 'center',
         justifyContent: 'center',
         transition: 'background-color 0.2s',
+        verticalAlign: 'middle',
+        boxSizing: 'border-box',
+        lineHeight: '1',
+        flexShrink: 0,
       }}
       onMouseEnter={(e) => {
         e.currentTarget.style.backgroundColor = '#f0f0f0';
@@ -40,7 +46,7 @@ export default function MultiColumnToolbarButton({ onClick }: MultiColumnToolbar
         e.currentTarget.style.backgroundColor = 'white';
       }}
     >
-      <svg viewBox="0 0 24 24" style={{ width: '18px', height: '18px', fill: 'currentColor' }}>
+      <svg viewBox="0 0 24 24" style={{ width: '16px', height: '16px', fill: 'currentColor' }}>
         <path d="M3,3H11V11H3V3M13,3H21V11H13V3M3,13H11V21H3V13M13,13H21V21H13V13Z"/>
       </svg>
     </button>

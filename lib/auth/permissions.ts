@@ -1,24 +1,19 @@
 import { auth } from "@/app/(auth)/auth";
-import { getDocumentPermission, isDocumentOwner } from "@/lib/db/queries";
+import { getDocumentPermission, isDocumentOwner, getDocumentPermissionOptimized } from "@/lib/db/queries";
 
 export type Permission = "edit" | "view" | "none";
 
 /**
  * 检查用户对文档的权限
+ * 优化版本：使用一次性查询减少数据库往返
  */
 export async function checkDocumentPermission(
   documentId: number,
   userId: number
 ): Promise<Permission> {
-  // 检查是否是文档所有者
-  const isOwner = await isDocumentOwner(documentId, userId);
-  if (isOwner) {
-    return "edit"; // 所有者默认有编辑权限
-  }
-
-  // 检查权限表
-  const permission = await getDocumentPermission(documentId, userId);
-  return permission || "none";
+  // 使用优化版本一次性获取权限信息
+  const { permission } = await getDocumentPermissionOptimized(documentId, userId);
+  return permission;
 }
 
 /**

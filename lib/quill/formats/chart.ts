@@ -54,10 +54,13 @@ export class ChartBlot extends BlockEmbed {
     // 设置样式，使其占据文档流空间
     node.style.position = 'relative';
     node.style.width = '100%';
-    node.style.minHeight = '400px';
+    node.style.height = '400px'; // 设置明确的高度，而不是 min-height
+    node.style.minHeight = '400px'; // 保留 min-height 作为最小高度
     node.style.margin = '0';
     node.style.padding = '0';
     node.style.overflow = 'visible';
+    node.style.display = 'flex'; // 使用 flex 布局
+    node.style.flexDirection = 'column'; // 垂直方向
     
     return node;
   }
@@ -98,7 +101,7 @@ export class ChartBlot extends BlockEmbed {
     
     // 获取 Quill 实例（用于检查是否可编辑）
     const quill = getQuillInstanceFromNode(domNode);
-    const editable = quill ? quill.isEnabled() : false;
+    const editable = quill ? (quill.root as HTMLElement).contentEditable !== 'false' : false;
     
     // 创建 React 元素 - 直接使用 ChartData 组件
     const chartElement = React.createElement(ChartDataComponent, {
