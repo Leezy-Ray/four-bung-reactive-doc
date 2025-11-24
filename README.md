@@ -8,6 +8,16 @@
 - [技术栈](#技术栈)
 - [项目结构](#项目结构)
 - [快速开始](#快速开始)
+- [开发工作流](#开发工作流)
+  - [本地开发流程](#本地开发流程)
+  - [代码提交和同步](#代码提交和同步)
+  - [数据库迁移](#数据库迁移)
+- [部署指南](#部署指南)
+  - [部署架构](#部署架构)
+  - [环境配置](#环境配置)
+  - [服务器部署步骤](#服务器部署步骤)
+  - [部署后更新](#部署后更新)
+  - [故障排查](#故障排查)
 - [数据库设计](#数据库设计)
 - [开发指南](#开发指南)
   - [添加新的 API 路由](#添加新的-api-路由)
@@ -122,6 +132,513 @@ bun run dev
 ```
 
 访问 http://localhost:3000
+
+### 6. 下一步
+
+- 📖 阅读 [开发工作流](#开发工作流) 了解如何开发和提交代码
+- 🚀 阅读 [部署指南](#部署指南) 了解如何部署到生产环境
+- 📚 查看 [开发指南](#开发指南) 了解如何扩展功能
+
+## 🔄 开发工作流
+
+### 本地开发流程
+
+#### 1. 克隆项目（首次）
+
+```bash
+git clone <your-repo-url>
+cd my-app
+bun install
+```
+
+#### 2. 配置本地环境
+
+创建 `.env.local` 文件：
+
+```env
+# 数据库连接（本地开发）
+DATABASE_URL=postgresql://user:password@localhost:5432/dbname
+
+# NextAuth 配置
+AUTH_SECRET=your-secret-key-here
+AUTH_URL=http://localhost:3000
+
+# WebSocket 配置（本地开发）
+NEXT_PUBLIC_WS_HOST=localhost
+NEXT_PUBLIC_WS_PORT=1234
+```
+
+#### 3. 启动开发服务器
+
+```bash
+# 方式 1: 只启动 Next.js（推荐）
+bun run dev
+
+# 方式 2: 同时启动 Next.js 和 WebSocket 服务器（协作编辑需要）
+bun run dev:test
+```
+
+#### 4. 开发时注意事项
+
+- ✅ **代码修改**: 修改代码后，Next.js 会自动热重载
+- ✅ **数据库变更**: 修改 `lib/db/schema.ts` 后，需要生成并执行迁移
+- ✅ **环境变量**: 修改 `.env.local` 后需要重启开发服务器
+- ✅ **类型检查**: IDE 会自动进行 TypeScript 类型检查
+
+### 代码提交和同步
+
+#### 推荐的 Git 工作流
+
+```bash
+# 1. 创建功能分支
+git checkout -b feature/my-new-feature
+
+# 2. 开发并测试
+# ... 编写代码 ...
+
+# 3. 检查代码质量
+bun run lint
+
+# 4. 提交代码
+git add .
+git commit -m "feat: 添加新功能描述"
+
+# 5. 推送到远程仓库
+git push origin feature/my-new-feature
+
+# 6. 创建 Pull Request（在 GitHub/GitLab 上）
+# 7. 代码审查通过后合并到主分支
+```
+
+#### 提交信息规范
+
+使用 [Conventional Commits](https://www.conventionalcommits.org/) 规范：
+
+- `feat:` 新功能
+- `fix:` 修复 bug
+- `docs:` 文档更新
+- `style:` 代码格式调整（不影响功能）
+- `refactor:` 代码重构
+- `perf:` 性能优化
+- `test:` 测试相关
+- `chore:` 构建/工具相关
+
+示例：
+```bash
+git commit -m "feat: 添加用户头像上传功能"
+git commit -m "fix: 修复文档保存时的并发问题"
+git commit -m "docs: 更新 API 文档"
+```
+
+### 数据库迁移
+
+#### 开发时的迁移流程
+
+```bash
+# 1. 修改 lib/db/schema.ts
+# 例如：添加新字段、新表等
+
+# 2. 生成迁移文件
+bun run db:generate
+# 这会在 drizzle/ 目录下生成新的迁移文件
+
+# 3. 在本地测试迁移
+bun run db:migrate
+
+# 4. 验证迁移结果
+bun run db:studio  # 可视化查看数据库
+
+# 5. 提交迁移文件到 Git
+git add drizzle/
+git commit -m "feat: 添加用户表迁移"
+```
+
+#### ⚠️ 重要提示
+
+- ✅ **迁移文件必须提交**: `drizzle/` 目录下的迁移文件需要提交到 Git
+- ✅ **不要手动修改迁移文件**: 迁移文件由 Drizzle 自动生成
+- ✅ **生产环境迁移**: 部署到服务器后需要执行 `bun run db:migrate`
+
+## 🚀 部署指南
+
+### 部署架构
+
+项目使用 **Docker + Docker Compose + Nginx** 进行生产部署：
+
+```
+互联网用户
+    │
+    │ HTTPS (443)
+    ▼
+┌─────────┐
+│ Nginx   │  ← 反向代理 + SSL 终端
+└─────────┘
+    │
+    ├─── HTTP (3000) ──> Docker: Next.js 应用
+    │
+    └─── WebSocket (1234) ──> Docker: WebSocket 服务器
+```
+
+**关键组件**:
+- **Docker**: 容器化应用，确保环境一致性
+- **Docker Compose**: 管理多个服务（app + websocket）
+- **Nginx**: 反向代理、SSL 终端、负载均衡
+- **Let's Encrypt**: 免费 SSL 证书
+
+### 环境配置
+
+#### 服务器环境要求
+
+- Linux 服务器（Ubuntu/Debian 推荐）
+- Docker & Docker Compose 已安装
+- Nginx 已安装
+- PostgreSQL 数据库（可在同一服务器或远程）
+- 域名已解析到服务器 IP
+
+#### 生产环境变量配置
+
+在服务器上创建 `.env.production` 文件：
+
+```env
+# 数据库连接（生产环境）
+DATABASE_URL=postgresql://user:password@host:5432/dbname
+
+# NextAuth 配置
+AUTH_SECRET=your-production-secret-key-here
+AUTH_URL=https://yourdomain.com
+
+# WebSocket 配置（生产环境）
+WS_HOST=yourdomain.com
+WS_PORT=443
+NEXT_PUBLIC_WS_HOST=yourdomain.com
+NEXT_PUBLIC_WS_PORT=443
+
+# 其他配置
+NODE_ENV=production
+```
+
+**⚠️ 安全提示**:
+- `.env.production` 文件**不要提交到 Git**
+- 使用强密码和随机生成的 `AUTH_SECRET`
+- 定期轮换密钥
+
+### 服务器部署步骤
+
+#### 首次部署
+
+##### 1. 准备服务器环境
+
+```bash
+# SSH 连接到服务器
+ssh user@your-server-ip
+
+# 安装 Docker（如果未安装）
+curl -fsSL https://get.docker.com -o get-docker.sh
+sudo sh get-docker.sh
+
+# 安装 Docker Compose（如果未安装）
+sudo apt-get update
+sudo apt-get install docker-compose-plugin
+
+# 安装 Nginx（如果未安装）
+sudo apt-get install nginx
+```
+
+##### 2. 克隆项目到服务器
+
+```bash
+cd /var/www
+git clone <your-repo-url> my-app
+cd my-app
+```
+
+##### 3. 配置环境变量
+
+```bash
+# 创建生产环境变量文件
+cp env.production.template .env.production
+nano .env.production  # 编辑并填入实际值
+```
+
+##### 4. 配置 Nginx
+
+创建 Nginx 配置文件 `/etc/nginx/sites-available/yourdomain.com`:
+
+```nginx
+# HTTP 服务器 - 重定向到 HTTPS
+server {
+    listen 80;
+    listen [::]:80;
+    server_name yourdomain.com;
+
+    # Let's Encrypt 验证路径
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    # 其他请求重定向到 HTTPS
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# HTTPS 服务器
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name yourdomain.com;
+
+    # SSL 证书（Certbot 会自动配置）
+    ssl_certificate /etc/letsencrypt/live/yourdomain.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/yourdomain.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    # 代理到 Next.js 应用
+    location / {
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+
+    # WebSocket 代理
+    location /ws {
+        proxy_pass http://localhost:1234;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 86400;
+        proxy_send_timeout 86400;
+    }
+}
+```
+
+启用配置：
+
+```bash
+sudo ln -s /etc/nginx/sites-available/yourdomain.com /etc/nginx/sites-enabled/
+sudo nginx -t  # 测试配置
+sudo systemctl reload nginx
+```
+
+##### 5. 申请 SSL 证书
+
+```bash
+# 安装 Certbot
+sudo apt-get install certbot python3-certbot-nginx
+
+# 申请证书（自动配置 Nginx）
+sudo certbot --nginx -d yourdomain.com
+
+# 测试自动续期
+sudo certbot renew --dry-run
+```
+
+##### 6. 构建并启动 Docker 容器
+
+```bash
+cd /var/www/my-app
+
+# 构建镜像
+docker-compose build
+
+# 启动服务
+docker-compose up -d
+
+# 查看日志
+docker-compose logs -f app
+```
+
+##### 7. 执行数据库迁移
+
+```bash
+# 进入容器执行迁移
+docker-compose exec app bun run db:migrate
+
+# 或者如果服务器本地有 Bun
+cd /var/www/my-app
+bun run db:migrate
+```
+
+##### 8. 初始化数据（可选）
+
+```bash
+# 创建管理员账户
+docker-compose exec app bun run db:create-admin
+
+# 初始化用户文件夹
+docker-compose exec app bun run db:init-folders
+```
+
+#### 验证部署
+
+```bash
+# 检查容器状态
+docker-compose ps
+
+# 检查 Nginx 状态
+sudo systemctl status nginx
+
+# 检查端口监听
+sudo netstat -tlnp | grep -E ":(80|443|3000|1234)"
+
+# 访问网站
+curl -I https://yourdomain.com
+```
+
+### 部署后更新
+
+#### 标准更新流程
+
+```bash
+# 1. SSH 连接到服务器
+ssh user@your-server-ip
+
+# 2. 进入项目目录
+cd /var/www/my-app
+
+# 3. 拉取最新代码
+git pull origin main  # 或你的主分支名
+
+# 4. 如果有数据库迁移，先执行迁移
+docker-compose exec app bun run db:migrate
+
+# 5. 重新构建并重启容器
+docker-compose build app
+docker-compose up -d app
+
+# 6. 查看日志确认启动成功
+docker-compose logs -f app
+```
+
+#### 快速更新脚本
+
+项目已包含部署脚本 `deploy.sh`，可以直接使用：
+
+```bash
+# 确保脚本有执行权限
+chmod +x deploy.sh
+
+# 执行部署
+./deploy.sh
+```
+
+脚本会自动执行以下操作：
+1. ✅ 拉取最新代码（如果使用 Git）
+2. ✅ 构建 Docker 镜像
+3. ✅ 执行数据库迁移
+4. ✅ 重启服务
+5. ✅ 检查服务状态
+
+**注意**: 首次使用前需要：
+- 确保 `.env.production` 文件已配置
+- 确保 Docker 和 Docker Compose 已安装
+- 确保有足够的权限执行 Docker 命令
+
+### 故障排查
+
+#### 容器无法启动
+
+```bash
+# 查看容器日志
+docker-compose logs app
+
+# 查看容器状态
+docker-compose ps
+
+# 进入容器调试
+docker-compose exec app sh
+```
+
+#### 数据库连接失败
+
+```bash
+# 检查环境变量
+docker-compose exec app env | grep DATABASE_URL
+
+# 测试数据库连接
+docker-compose exec app bun run db:test
+```
+
+#### Nginx 502 Bad Gateway
+
+```bash
+# 检查 Nginx 错误日志
+sudo tail -f /var/log/nginx/error.log
+
+# 检查容器是否运行
+docker-compose ps
+
+# 检查端口是否监听
+sudo netstat -tlnp | grep 3000
+```
+
+#### SSL 证书问题
+
+```bash
+# 检查证书状态
+sudo certbot certificates
+
+# 手动续期
+sudo certbot renew
+
+# 检查证书文件
+ls -la /etc/letsencrypt/live/yourdomain.com/
+```
+
+#### 查看实时日志
+
+```bash
+# 应用日志
+docker-compose logs -f app
+
+# WebSocket 日志
+docker-compose logs -f websocket
+
+# Nginx 访问日志
+sudo tail -f /var/log/nginx/access.log
+
+# Nginx 错误日志
+sudo tail -f /var/log/nginx/error.log
+```
+
+### 常用部署命令
+
+```bash
+# 启动所有服务
+docker-compose up -d
+
+# 停止所有服务
+docker-compose down
+
+# 重启服务
+docker-compose restart app
+
+# 查看服务状态
+docker-compose ps
+
+# 查看日志
+docker-compose logs -f [service-name]
+
+# 进入容器
+docker-compose exec app sh
+
+# 重新构建镜像
+docker-compose build [service-name]
+
+# 清理未使用的镜像和容器
+docker system prune -a
+```
 
 ## 🗄 数据库设计
 
@@ -656,6 +1173,47 @@ A:
 3. 使用 React.memo 优化组件渲染
 4. 懒加载大型组件
 
+### Q: 如何部署到生产环境？
+
+A: 参考 [部署指南](#部署指南) 章节，包含完整的部署步骤和配置说明。
+
+### Q: 部署后如何更新代码？
+
+A: 
+1. 在本地开发并提交到 Git
+2. 服务器上执行 `git pull`
+3. 执行数据库迁移（如有）
+4. 重新构建并重启容器：`docker-compose build app && docker-compose up -d app`
+
+### Q: 如何查看生产环境的日志？
+
+A: 
+```bash
+# 应用日志
+docker-compose logs -f app
+
+# Nginx 日志
+sudo tail -f /var/log/nginx/error.log
+```
+
+### Q: SSL 证书如何自动续期？
+
+A: Certbot 会自动创建定时任务，证书到期前会自动续期。可以手动测试：
+```bash
+sudo certbot renew --dry-run
+```
+
+### Q: 如何备份数据库？
+
+A: 
+```bash
+# 导出数据库
+pg_dump -h localhost -U user -d dbname > backup.sql
+
+# 恢复数据库
+psql -h localhost -U user -d dbname < backup.sql
+```
+
 ## 📝 开发最佳实践
 
 1. **类型安全**：始终使用 TypeScript 类型，避免使用 `any`
@@ -668,18 +1226,81 @@ A:
 
 ## 🔄 版本控制
 
-- 使用 Git 进行版本控制
-- 提交前运行 `bun run lint` 检查代码
-- 数据库迁移文件应该提交到版本控制
-- 不要提交 `.env.local` 文件
+### Git 工作流
+
+- ✅ 使用 Git 进行版本控制
+- ✅ 提交前运行 `bun run lint` 检查代码
+- ✅ 数据库迁移文件应该提交到版本控制（`drizzle/` 目录）
+- ✅ 使用有意义的提交信息（遵循 Conventional Commits）
+- ❌ **不要提交** `.env.local` 或 `.env.production` 文件
+- ❌ **不要提交** `node_modules/` 目录
+- ❌ **不要提交** `.next/` 构建目录
+
+### .gitignore 文件
+
+确保 `.gitignore` 包含：
+
+```
+# 环境变量
+.env.local
+.env.production
+.env*.local
+
+# 依赖
+node_modules/
+
+# 构建输出
+.next/
+out/
+dist/
+
+# 日志
+*.log
+npm-debug.log*
+
+# 数据库
+*.db
+*.sqlite
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+```
+
+### 分支策略（推荐）
+
+- `main` / `master`: 生产环境分支，始终保持稳定
+- `develop`: 开发分支，用于集成新功能
+- `feature/*`: 功能分支，从 `develop` 创建
+- `hotfix/*`: 紧急修复分支，从 `main` 创建
 
 ## 📚 相关资源
+
+### 技术文档
 
 - [Next.js 文档](https://nextjs.org/docs)
 - [Drizzle ORM 文档](https://orm.drizzle.team/docs/overview)
 - [Quill 文档](https://quilljs.com/docs/)
 - [Tailwind CSS 文档](https://tailwindcss.com/docs)
 - [ECharts 文档](https://echarts.apache.org/zh/index.html)
+
+### 部署相关
+
+- [Docker 文档](https://docs.docker.com/)
+- [Docker Compose 文档](https://docs.docker.com/compose/)
+- [Nginx 文档](https://nginx.org/en/docs/)
+- [Let's Encrypt 文档](https://letsencrypt.org/docs/)
+- [Certbot 文档](https://certbot.eff.org/docs/)
+
+### 项目文档
+
+- [部署架构详解](./DEPLOYMENT_GUIDE.md) - 详细的部署架构说明
 
 ## 🤝 贡献指南
 

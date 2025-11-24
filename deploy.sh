@@ -2,25 +2,70 @@
 
 set -e
 
-echo "🚀 开始部署 Next.js 应用..."
+# 颜色输出
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+NC='\033[0m' # No Color
 
-# 进入项目目录
-cd /var/www/my-app/my-app || exit
+echo -e "${GREEN}🚀 开始部署 Next.js 应用...${NC}"
+
+# 获取脚本所在目录
+SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+cd "$SCRIPT_DIR" || exit
+
+# 检查 .env.production 文件
+if [ ! -f ".env.production" ]; then
+    echo -e "${RED}❌ 错误: .env.production 文件不存在${NC}"
+    echo "请先创建 .env.production 文件并配置环境变量"
+    exit 1
+fi
+
+# 拉取最新代码（如果使用 Git）
+if [ -d ".git" ]; then
+    echo -e "${YELLOW}📥 拉取最新代码...${NC}"
+    git pull origin main || git pull origin master || echo "⚠️  Git pull 失败，继续使用当前代码"
+fi
 
 # 重新构建并启动
-echo "🔨 构建并启动 Docker 容器..."
-docker-compose --env-file .env.production up -d --build
+echo -e "${GREEN}🔨 构建 Docker 镜像...${NC}"
+docker-compose build app
+
+# 运行数据库迁移（在重启前）
+echo -e "${GREEN}🗄️  执行数据库迁移...${NC}"
+docker-compose exec -T app bun run db:migrate 2>/dev/null || {
+    echo -e "${YELLOW}⚠️  迁移失败或容器未运行，将在启动后重试${NC}"
+}
+
+# 启动服务
+echo -e "${GREEN}🔄 启动服务...${NC}"
+docker-compose up -d app
 
 # 等待容器启动
-echo "⏳ 等待容器启动..."
-sleep 10
+echo -e "${YELLOW}⏳ 等待容器启动...${NC}"
+sleep 5
 
-# 运行数据库迁移
-echo "🗄️  运行数据库迁移..."
-docker-compose exec -T app bun run db:migrate || echo "⚠️  迁移失败，请检查数据库连接"
+# 再次尝试迁移（如果之前失败）
+if ! docker-compose exec -T app bun run db:migrate 2>/dev/null; then
+    echo -e "${YELLOW}⚠️  数据库迁移失败，请手动检查${NC}"
+    echo "   运行: docker-compose exec app bun run db:migrate"
+fi
 
-echo "✅ 部署完成！"
-echo "📊 查看日志: docker-compose logs -f app"
-echo "🌐 访问地址: http://47.97.61.215:3000"
+# 检查服务状态
+echo -e "${GREEN}📊 检查服务状态...${NC}"
+docker-compose ps
+
+# 显示日志提示
+echo ""
+echo -e "${GREEN}✅ 部署完成！${NC}"
+echo ""
+echo "📊 查看日志:"
+echo "   docker-compose logs -f app"
+echo ""
+echo "🔍 检查服务状态:"
+echo "   docker-compose ps"
+echo ""
+echo "🐛 进入容器调试:"
+echo "   docker-compose exec app sh"
 
 
