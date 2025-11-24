@@ -122,7 +122,7 @@ export async function PUT(
         const { emptyDelta } = await import('@/types/content');
         // 如果 content 是 null 或 undefined，使用 emptyDelta
         const documentContent: ContentDelta = content || emptyDelta;
-        const document = await createDocument({ content: documentContent });
+        const document = await createDocument({ content: documentContent }, true); // isPublic = true (nodes 表关联公共文档)
         await updateNode(nodeId, { documentId: document[0].id });
       }
     }

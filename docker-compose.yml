@@ -1,32 +1,56 @@
-version: '3.8'
+version: '3.3'
 
 services:
   app:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_WS_HOST: ${WS_HOST:-fourbungreactivedoc.top}
+        NEXT_PUBLIC_WS_PORT: ${WS_PORT:-443}
     container_name: my-app
+    # 端口映射到主机，供 Nginx 代理
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - .env.production
     environment:
       - NODE_ENV=production
-      - DATABASE_URL=${DATABASE_URL}
-      - AUTH_SECRET=${AUTH_SECRET}
-      - AUTH_URL=${AUTH_URL:-http://47.97.61.215:3000}
+      # 这些变量会从 .env.production 文件中读取
+      # 如果需要在 docker-compose.yml 中覆盖，可以使用 ${VAR_NAME:-default_value}
+      - AUTH_URL=${AUTH_URL:-https://fourbungreactivedoc.top}
+      - NEXT_PUBLIC_WS_HOST=${WS_HOST:-fourbungreactivedoc.top}
+      - NEXT_PUBLIC_WS_PORT=${WS_PORT:-443}
     volumes:
       # 持久化上传文件
       - ./public/uploads:/app/public/uploads
       # 持久化 .next 缓存（可选，加速重启）
       - .next-cache:/app/.next/cache
+      # 将容器内的 node_modules 挂载到本地，供 IDE 类型检查使用
+      # 注意：本地 node_modules 已从容器复制，确保类型定义可用
+      - ./node_modules:/app/node_modules
     restart: unless-stopped
     networks:
       - app-network
+    depends_on:
+      - websocket
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000 || exit 1"]
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000', (r) => {process.exit(r.statusCode === 200 || r.statusCode === 307 ? 0 : 1)})"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
+
+  websocket:
+    image: node:20-alpine
+    container_name: my-app-websocket
+    working_dir: /app
+    command: sh -c "npm install -g @y/websocket-server && PORT=1234 HOST=0.0.0.0 y-websocket-server"
+    # 端口映射到主机，供 Nginx 代理
+    ports:
+      - "127.0.0.1:1234:1234"
+    restart: unless-stopped
+    networks:
+      - app-network
 
 networks:
   app-network:

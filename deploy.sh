@@ -23,3 +23,4 @@ echo "✅ 部署完成！"
 echo "📊 查看日志: docker-compose logs -f app"
 echo "🌐 访问地址: http://47.97.61.215:3000"
 
+

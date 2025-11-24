@@ -8,7 +8,7 @@ import { updateItemContent } from '@/lib/editor/tree-utils';
 interface UseDocumentSaveOptions {
   selectedItem: TocItem | null;
   editorRef: React.RefObject<RichTextEditorHandle | null>;
-  setSelectedItem: (item: TocItem | null) => void;
+  setSelectedItem: (item: TocItem | null | ((prev: TocItem | null) => TocItem | null)) => void;
   setTocItems: (items: TocItem[] | ((prev: TocItem[]) => TocItem[])) => void;
   setUserItems: (items: TocItem[] | ((prev: TocItem[]) => TocItem[])) => void;
   autoSaveEnabled: boolean;

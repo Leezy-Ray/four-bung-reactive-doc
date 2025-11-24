@@ -1,46 +1,64 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { useActionState, useEffect, useState } from "react";
-import { type LoginActionState, login } from "../actions";
+import { useEffect, useState, Suspense } from "react";
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
-  const [isSuccessful, setIsSuccessful] = useState(false);
-
-  const [state, formAction] = useActionState<LoginActionState, FormData>(
-    login,
-    {
-      status: "idle",
-    }
-  );
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  
+  // 从 URL 参数中获取重定向地址
+  const redirectUrl = searchParams.get("redirectUrl") || "/editor";
 
   const { update: updateSession } = useSession();
 
-  useEffect(() => {
-    if (state.status === "failed") {
-      alert("登录失败：邮箱或密码错误！");
-    } else if (state.status === "invalid_data") {
-      alert("表单验证失败，请检查输入！");
-    } else if (state.status === "success") {
-      setIsSuccessful(true);
-      // 等待 session 更新完成后再重定向
-      updateSession().then(() => {
-        // 使用 window.location 进行完整页面重定向，确保 session cookie 被正确读取
-        window.location.href = "/editor";
-      }).catch(() => {
-        // 即使更新失败，也尝试重定向（可能 session 已经设置）
-        window.location.href = "/editor";
-      });
-    }
-  }, [state.status, updateSession]);
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
 
-  const handleSubmit = (formData: FormData) => {
-    setEmail(formData.get("email") as string);
-    formAction(formData);
+    const formData = new FormData(e.currentTarget);
+    const emailValue = formData.get("email") as string;
+    const passwordValue = formData.get("password") as string;
+
+    setEmail(emailValue);
+
+    try {
+      // 直接调用 API 路由
+      const response = await fetch("/api/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: emailValue,
+          password: passwordValue,
+        }),
+        credentials: "include", // 重要：包含 cookies
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        setError("登录失败：邮箱或密码错误！");
+        setIsLoading(false);
+        return;
+      }
+
+      // 等待 session 更新完成后再重定向
+      await updateSession();
+      // 使用 window.location 进行完整页面重定向，确保 session cookie 被正确读取
+      window.location.href = redirectUrl;
+    } catch (err) {
+      console.error("Login error:", err);
+      setError("登录失败，请稍后重试！");
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -54,7 +72,7 @@ export default function LoginPage() {
             使用您的邮箱和密码登录
           </p>
         </div>
-        <form action={handleSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             <label
               className="text-sm font-normal text-gray-600 dark:text-gray-400"
@@ -91,19 +109,25 @@ export default function LoginPage() {
             />
           </div>
 
+          {error && (
+            <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-600">
+              {error}
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={isSuccessful}
+            disabled={isLoading}
             className="rounded-md bg-blue-500 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
           >
-            {isSuccessful ? "登录中..." : "登录"}
+            {isLoading ? "登录中..." : "登录"}
           </button>
 
           <p className="mt-4 text-center text-sm text-gray-600 dark:text-gray-400">
             还没有账号？{" "}
             <Link
               className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
-              href="/register"
+              href={`/register${redirectUrl !== "/editor" ? `?redirectUrl=${encodeURIComponent(redirectUrl)}` : ""}`}
             >
               立即注册
             </Link>
@@ -111,6 +135,18 @@ export default function LoginPage() {
         </form>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={
+      <div className="flex h-screen w-screen items-center justify-center bg-gray-50 dark:bg-gray-900">
+        <div className="text-center">加载中...</div>
+      </div>
+    }>
+      <LoginForm />
+    </Suspense>
   );
 }
 

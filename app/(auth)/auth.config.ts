@@ -1,4 +1,5 @@
 import type { NextAuthConfig } from "next-auth";
+import { shouldUseSecureCookies } from "@/lib/constants";
 
 export const authConfig = {
   pages: {
@@ -10,5 +11,6 @@ export const authConfig = {
     // while this file is also used in non-Node.js environments
   ],
   callbacks: {},
+  useSecureCookies: shouldUseSecureCookies(),
 } satisfies NextAuthConfig;
 

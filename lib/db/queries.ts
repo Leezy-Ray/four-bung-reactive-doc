@@ -46,10 +46,13 @@ import {
 import dotenv from "dotenv";
 import { SQL } from "drizzle-orm";
 
-// 加载环境变量
-dotenv.config({
-  path: ".env.local",
-});
+// 加载环境变量（仅在开发环境或环境变量未设置时）
+// 生产环境中，Docker 会通过 env_file 注入环境变量
+if (!process.env.DATABASE_URL) {
+  dotenv.config({
+    path: process.env.NODE_ENV === "production" ? ".env.production" : ".env.local",
+  });
+}
 
 // 创建数据库连接
 const client = postgres(process.env.DATABASE_URL!);

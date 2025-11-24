@@ -18,6 +18,12 @@ COPY . .
 # 设置环境变量用于构建
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+# Next.js 需要在构建时设置 NEXT_PUBLIC_* 环境变量
+# 这些值会在构建时被内联到客户端代码中
+ARG NEXT_PUBLIC_WS_HOST=fourbungreactivedoc.top
+ARG NEXT_PUBLIC_WS_PORT=443
+ENV NEXT_PUBLIC_WS_HOST=${NEXT_PUBLIC_WS_HOST}
+ENV NEXT_PUBLIC_WS_PORT=${NEXT_PUBLIC_WS_PORT}
 
 # 构建 Next.js 应用
 RUN bun run build

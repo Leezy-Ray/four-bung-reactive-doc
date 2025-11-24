@@ -3,7 +3,7 @@ import { auth } from '@/app/(auth)/auth';
 import { isAdmin } from '@/lib/auth/permissions';
 import { getAllDocuments } from '@/lib/db/queries';
 import { db } from '@/lib/db/queries';
-import { nodes, users } from '@/lib/db/schema';
+import { nodes, users, nodesUser } from '@/lib/db/schema';
 import { eq } from 'drizzle-orm';
 
 // 获取所有文档（仅管理员）
@@ -39,14 +39,24 @@ export async function GET(request: NextRequest) {
         
         // 获取所有者信息
         let owner = null;
-        if (doc.ownerId) {
-          const [ownerData] = await db
-            .select({ id: users.id, email: users.email, name: users.name })
-            .from(users)
-            .where(eq(users.id, doc.ownerId))
+        if (!doc.isPublic) {
+          // 私有文档：通过 nodesUser 表查找所有者
+          const [nodeUser] = await db
+            .select({ ownerId: nodesUser.ownerId })
+            .from(nodesUser)
+            .where(eq(nodesUser.documentId, doc.id))
             .limit(1);
-          owner = ownerData;
+          
+          if (nodeUser?.ownerId) {
+            const [ownerData] = await db
+              .select({ id: users.id, email: users.email, name: users.name })
+              .from(users)
+              .where(eq(users.id, nodeUser.ownerId))
+              .limit(1);
+            owner = ownerData;
+          }
         }
+        // 公共文档没有所有者概念，owner 保持为 null
 
         return {
           ...doc,

@@ -56,10 +56,10 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       if (!wsHost || wsHost.trim() === '') {
         if (typeof window !== 'undefined') {
           // 客户端：使用当前页面的 hostname（支持 IP 地址访问）
-          wsHost ='192.168.120.63';
+          wsHost = window.location.hostname;
         } else {
           // 服务端：使用 localhost
-          wsHost = '192.168.120.63';
+          wsHost = 'localhost';
         }
       } else {
         wsHost = wsHost.trim();
@@ -81,9 +81,17 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       
       const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       
-      // 直接使用配置的 host 和 port
-      const url = `${protocol}//${wsHost}:${wsPort}`;
-      return url;
+      // 如果使用 HTTPS/WSS 且端口是 443，通过 Nginx 代理路径 /ws 访问（标准端口不需要在 URL 中指定）
+      // 否则直接使用配置的 host 和 port
+      if (protocol === 'wss:' && (wsPort === '443' || wsPort === '')) {
+        // 通过 Nginx 代理路径访问 WebSocket
+        const url = `${protocol}//${wsHost}/ws`;
+        return url;
+      } else {
+        // 直接连接 WebSocket 服务器
+        const url = `${protocol}//${wsHost}:${wsPort}`;
+        return url;
+      }
     };
 
     // 初始化 YJS 文档和 WebSocket Provider

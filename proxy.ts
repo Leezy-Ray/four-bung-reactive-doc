@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
-import { guestRegex, isDevelopmentEnvironment } from "./lib/constants";
+import { guestRegex, shouldUseSecureCookies } from "./lib/constants";
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -15,7 +15,7 @@ export async function proxy(request: NextRequest) {
     const token = await getToken({
       req: request,
       secret: process.env.AUTH_SECRET,
-      secureCookie: !isDevelopmentEnvironment,
+      secureCookie: shouldUseSecureCookies(),
     });
 
     // 已登录用户访问登录/注册页，重定向到首页
@@ -33,7 +33,7 @@ export async function proxy(request: NextRequest) {
     const token = await getToken({
       req: request,
       secret: process.env.AUTH_SECRET,
-      secureCookie: !isDevelopmentEnvironment,
+      secureCookie: shouldUseSecureCookies(),
     });
 
     if (!token) {
@@ -61,19 +61,16 @@ export async function proxy(request: NextRequest) {
   const token = await getToken({
     req: request,
     secret: process.env.AUTH_SECRET,
-    secureCookie: !isDevelopmentEnvironment,
+    secureCookie: shouldUseSecureCookies(),
   });
 
-  // 未认证用户重定向到访客登录
+  // 未认证用户重定向到登录页面
   if (!token) {
-    // 避免循环重定向：如果已经在重定向到 guest，直接返回
-    if (pathname.startsWith("/api/auth/guest")) {
-      return NextResponse.next();
-    }
-    
-    const redirectUrl = encodeURIComponent(request.url);
+    // 保存原始请求路径，登录后重定向回来
+    const redirectPath = request.nextUrl.pathname + request.nextUrl.search;
+    const redirectUrl = encodeURIComponent(redirectPath);
     return NextResponse.redirect(
-      new URL(`/api/auth/guest?redirectUrl=${redirectUrl}`, request.url)
+      new URL(`/login?redirectUrl=${redirectUrl}`, request.url)
     );
   }
 

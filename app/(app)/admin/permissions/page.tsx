@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 
@@ -239,7 +239,7 @@ export default function PermissionsPage() {
   };
 
   // 渲染树节点
-  const renderTreeNode = (node: TreeNode, level: number = 0): JSX.Element => {
+  const renderTreeNode = (node: TreeNode, level: number = 0): React.ReactElement => {
     const hasChildren = node.children && node.children.length > 0;
     const isExpanded = expandedNodes.has(node.id);
     const isSelected = selectedNode === node.id;
