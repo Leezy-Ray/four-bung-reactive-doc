@@ -11,8 +11,8 @@ interface MultiColumnLayoutProps {
   height: string;
   items: MultiColumnValue['items'];
   editable?: boolean;
-  onItemInsert: (columnIndex: number, type: 'image' | 'chart', data: any) => void;
-  onItemRemove: (columnIndex: number) => void;
+  onItemInsert: (cellId: string, type: 'image' | 'chart', data: any) => void;
+  onItemRemove: (cellId: string) => void;
   onConfigUpdate?: (config: { columns: number; rows: number; height: string }) => void;
   onEditConfig?: (config: { columns: number; rows: number; height: string }) => void;
   quillInstance?: any;
@@ -31,11 +31,17 @@ export default function MultiColumnLayout({
   quillInstance,
 }: MultiColumnLayoutProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [showInsertMenu, setShowInsertMenu] = useState<number | null>(null);
+  const [showInsertMenu, setShowInsertMenu] = useState<string | null>(null);
   const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
-  const [showChartConfig, setShowChartConfig] = useState<number | null>(null);
+  const [showChartConfig, setShowChartConfig] = useState<string | null>(null);
   const [chartConfigPosition, setChartConfigPosition] = useState({ x: 0, y: 0 });
-  const chartRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const chartRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const [isResizing, setIsResizing] = useState(false);
+  const resizeRef = useRef<HTMLDivElement>(null);
+  const resizeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  // 拖动时的临时高度（用于实时视觉反馈，不触发 onConfigUpdate）
+  const [localHeight, setLocalHeight] = useState<string | null>(null);
+  const localHeightRef = useRef<string | null>(null);
 
   // 计算每列的宽度和每行的高度
   const columnWidth = `${100 / columns}%`;
@@ -45,7 +51,14 @@ export default function MultiColumnLayout({
   useEffect(() => {
     if (!editable || !onConfigUpdate) return;
     
+    let lastCellHeight = parseInt(height.replace('px', '')) || 200;
+    let isAdjusting = false; // 防止循环调整的标志
+    let debounceTimer: NodeJS.Timeout | null = null;
+    
     const checkChartHeights = () => {
+      // 如果正在调整中或正在拖拽，忽略此次检查
+      if (isAdjusting || isResizing) return;
+      
       let maxHeight = 0;
       chartRefs.current.forEach((chartElement) => {
         if (chartElement) {
@@ -59,10 +72,30 @@ export default function MultiColumnLayout({
       if (maxHeight > 0) {
         // height 是每个单元格的高度，需要检查图表高度是否超过单个单元格高度
         const cellHeight = parseInt(height.replace('px', '')) || 200;
-        if (maxHeight > cellHeight) {
-          // 图表高度超过单个单元格高度，增加单元格高度
-          const newCellHeight = `${Math.ceil(maxHeight + 50)}px`; // 增加50px的缓冲
-          onConfigUpdate({ columns, rows, height: newCellHeight });
+        
+        // 只有当图表高度明显超过单元格高度时才调整（避免因为容器高度变化导致的循环）
+        // 并且只有当新的单元格高度与当前不同时才更新
+        if (maxHeight > cellHeight + 10) { // 增加10px的阈值，避免微小变化触发
+          const newCellHeight = Math.ceil(maxHeight + 50);
+          
+          // 只有当新高度与当前高度不同时才更新
+          if (newCellHeight !== lastCellHeight) {
+            isAdjusting = true;
+            lastCellHeight = newCellHeight;
+            
+            // 使用防抖，避免频繁更新
+            if (debounceTimer) {
+              clearTimeout(debounceTimer);
+            }
+            
+            debounceTimer = setTimeout(() => {
+              onConfigUpdate({ columns, rows, height: `${newCellHeight}px` });
+              // 延迟重置标志，给布局时间更新
+              setTimeout(() => {
+                isAdjusting = false;
+              }, 300);
+            }, 200);
+          }
         }
       }
     };
@@ -71,7 +104,13 @@ export default function MultiColumnLayout({
     const observers: ResizeObserver[] = [];
     chartRefs.current.forEach((chartElement) => {
       if (chartElement) {
-        const observer = new ResizeObserver(checkChartHeights);
+        const observer = new ResizeObserver(() => {
+          // 使用防抖，避免频繁触发
+          if (debounceTimer) {
+            clearTimeout(debounceTimer);
+          }
+          debounceTimer = setTimeout(checkChartHeights, 300);
+        });
         observer.observe(chartElement);
         observers.push(observer);
       }
@@ -82,8 +121,11 @@ export default function MultiColumnLayout({
     
     return () => {
       observers.forEach(observer => observer.disconnect());
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+      }
     };
-  }, [editable, onConfigUpdate, columns, rows, height, items]);
+  }, [editable, onConfigUpdate, columns, rows, height, items, isResizing]);
 
   // 获取单元格中的 item（兼容旧格式）
   const getCellItem = useCallback((cellIndex: number, cellId: string) => {
@@ -97,7 +139,7 @@ export default function MultiColumnLayout({
   }, [items]);
 
   // 处理插入按钮点击
-  const handleInsertClick = useCallback((cellIndex: number, e: React.MouseEvent) => {
+  const handleInsertClick = useCallback((cellId: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     
@@ -106,11 +148,11 @@ export default function MultiColumnLayout({
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2,
     });
-    setShowInsertMenu(cellIndex);
+    setShowInsertMenu(cellId);
   }, []);
 
   // 处理插入图片
-  const handleInsertImage = useCallback(async (cellIndex: number) => {
+  const handleInsertImage = useCallback(async (cellId: string) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
@@ -121,7 +163,7 @@ export default function MultiColumnLayout({
       const reader = new FileReader();
       reader.onload = (event) => {
         const src = event.target?.result as string;
-        onItemInsert(cellIndex, 'image', {
+        onItemInsert(cellId, 'image', {
           src,
           alt: file.name,
           width: '100%',
@@ -135,7 +177,7 @@ export default function MultiColumnLayout({
   }, [onItemInsert]);
 
   // 处理插入图表 - 先显示配置对话框
-  const handleInsertChart = useCallback((cellIndex: number, e: React.MouseEvent) => {
+  const handleInsertChart = useCallback((cellId: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     
@@ -144,19 +186,19 @@ export default function MultiColumnLayout({
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2,
     });
-    setShowChartConfig(cellIndex);
+    setShowChartConfig(cellId);
     setShowInsertMenu(null);
   }, []);
   
   // 处理图表配置确认
-  const handleChartConfigConfirm = useCallback((cellIndex: number, chartConfig: {
+  const handleChartConfigConfirm = useCallback((cellId: string, chartConfig: {
     metricId: number;
     startYear: string;
     endYear: string;
     yAxisMin?: number;
     yAxisMax?: number;
   }) => {
-    onItemInsert(cellIndex, 'chart', {
+    onItemInsert(cellId, 'chart', {
       ...chartConfig,
       width: '100%',
       height: '400px',
@@ -165,10 +207,10 @@ export default function MultiColumnLayout({
   }, [onItemInsert]);
 
   // 处理删除
-  const handleRemove = useCallback((cellIndex: number, e: React.MouseEvent) => {
+  const handleRemove = useCallback((cellId: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    onItemRemove(cellIndex);
+    onItemRemove(cellId);
   }, [onItemRemove]);
 
   // 处理点击外部关闭菜单
@@ -188,6 +230,95 @@ export default function MultiColumnLayout({
       };
     }
   }, [showInsertMenu, handleClickOutside]);
+
+  // 处理拖动开始
+  const handleResizeMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsResizing(true);
+  }, []);
+
+  // 处理拖动调整高度
+  useEffect(() => {
+    if (!isResizing || !containerRef.current || !onConfigUpdate || !editable) return;
+
+    let rafId: number | null = null;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!containerRef.current) return;
+
+      const containerRect = containerRef.current.getBoundingClientRect();
+      const newHeight = e.clientY - containerRect.top;
+      
+      // 计算每个单元格的高度
+      // 总高度 = 行数 * 单元格高度 + (行数 - 1) * gap + padding
+      const gap = 8; // gap 是 8px
+      const padding = 16; // padding 是 8px * 2
+      const cellHeight = (newHeight - (rows - 1) * gap - padding) / rows;
+      
+      // 设置最小和最大高度
+      const minCellHeight = 50;
+      const maxCellHeight = 1000;
+      
+      if (cellHeight >= minCellHeight && cellHeight <= maxCellHeight) {
+        const newHeightStr = `${Math.round(cellHeight)}px`;
+        localHeightRef.current = newHeightStr; // 更新 ref
+        
+        // 使用 requestAnimationFrame 实时更新 UI（不触发 onConfigUpdate）
+        // 如果已经有待处理的帧，先取消它，然后创建新的帧
+        // 这样可以确保总是使用最新的值
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+        }
+        
+        rafId = requestAnimationFrame(() => {
+          setLocalHeight(localHeightRef.current);
+          rafId = null;
+        });
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+      
+      // 取消待处理的动画帧
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      
+      // 鼠标释放时，保存最终值并清除本地状态
+      const finalHeight = localHeightRef.current;
+      if (finalHeight && onConfigUpdate) {
+        onConfigUpdate({ columns, rows, height: finalHeight });
+      }
+      setLocalHeight(null);
+      localHeightRef.current = null;
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      
+      // 清理 requestAnimationFrame
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      
+      // 清理防抖定时器
+      if (resizeTimeoutRef.current) {
+        clearTimeout(resizeTimeoutRef.current);
+        resizeTimeoutRef.current = null;
+      }
+    };
+  }, [isResizing, columns, rows, editable, onConfigUpdate]);
 
   // 计算总单元格数
   const totalCells = columns * rows;
@@ -215,7 +346,7 @@ export default function MultiColumnLayout({
         style={{
           display: 'grid',
           gridTemplateColumns: `repeat(${columns}, 1fr)`,
-          gridTemplateRows: `repeat(${rows}, ${height})`,
+          gridTemplateRows: `repeat(${rows}, ${localHeight || height})`,
           width: '100%',
           gap: '8px',
           padding: '8px',
@@ -224,16 +355,13 @@ export default function MultiColumnLayout({
         }}
       >
         {/* 编辑配置按钮 */}
-        {editable && onConfigUpdate && (
+        {editable && onEditConfig && (
           <button
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              // 直接调用回调函数
-              if (onEditConfig) {
-                onEditConfig({ columns, rows, height });
-              } 
-
+              // 调用编辑配置回调函数
+              onEditConfig({ columns, rows, height });
             }}
             style={{
               position: 'absolute',
@@ -295,7 +423,7 @@ export default function MultiColumnLayout({
                 <div style={{ position: 'relative' }}>
                   <button
                     className="insert-button"
-                    onClick={(e) => handleInsertClick(columnIndex, e)}
+                    onClick={(e) => handleInsertClick(cellId, e)}
                     style={{
                       width: '48px',
                       height: '48px',
@@ -323,7 +451,7 @@ export default function MultiColumnLayout({
                   </button>
 
                   {/* 插入菜单 */}
-                  {showInsertMenu === columnIndex && (
+                  {showInsertMenu === cellId && (
                     <div
                       className="insert-menu"
                       style={{
@@ -344,7 +472,7 @@ export default function MultiColumnLayout({
                       }}
                     >
                     <button
-                      onClick={() => handleInsertImage(cellIndex)}
+                      onClick={() => handleInsertImage(cellId)}
                       style={{
                           padding: '8px 16px',
                           border: 'none',
@@ -364,7 +492,7 @@ export default function MultiColumnLayout({
                         📷 插入图片
                       </button>
                       <button
-                        onClick={(e) => handleInsertChart(cellIndex, e)}
+                        onClick={(e) => handleInsertChart(cellId, e)}
                         style={{
                           padding: '8px 16px',
                           border: 'none',
@@ -413,7 +541,7 @@ export default function MultiColumnLayout({
                     />
                     {editable && (
                       <button
-                        onClick={(e) => handleRemove(columnIndex, e)}
+                        onClick={(e) => handleRemove(cellId, e)}
                         style={{
                           position: 'absolute',
                           top: '4px',
@@ -440,9 +568,9 @@ export default function MultiColumnLayout({
                   <div 
                     ref={(el) => {
                       if (el) {
-                        chartRefs.current.set(cellIndex, el);
+                        chartRefs.current.set(cellId, el);
                       } else {
-                        chartRefs.current.delete(cellIndex);
+                        chartRefs.current.delete(cellId);
                       }
                     }}
                     style={{ 
@@ -461,12 +589,13 @@ export default function MultiColumnLayout({
                         endYear={item.data.endYear}
                         yAxisMin={item.data.yAxisMin}
                         yAxisMax={item.data.yAxisMax}
-                        editable={editable}
+                        height={height} // 传递单元格高度，让图表适应单元格高度
+                        editable={false} // 在多列布局中，图表高度由单元格控制，不需要独立编辑
                       />
                     </div>
                     {editable && (
                       <button
-                        onClick={(e) => handleRemove(cellIndex, e)}
+                        onClick={(e) => handleRemove(cellId, e)}
                         style={{
                           position: 'absolute',
                           top: '4px',
@@ -495,6 +624,49 @@ export default function MultiColumnLayout({
           </div>
         );
       })}
+      
+      {/* 可拖动的底部边框 */}
+      {editable && onConfigUpdate && (
+        <div
+          ref={resizeRef}
+          onMouseDown={handleResizeMouseDown}
+          style={{
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: '8px',
+            cursor: 'row-resize',
+            backgroundColor: isResizing ? '#3b82f6' : 'transparent',
+            transition: 'background-color 0.2s',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 200,
+          }}
+          onMouseEnter={(e) => {
+            if (!isResizing) {
+              e.currentTarget.style.backgroundColor = '#e5e7eb';
+            }
+          }}
+          onMouseLeave={(e) => {
+            if (!isResizing) {
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }
+          }}
+        >
+          {/* 拖动指示器 */}
+          <div
+            style={{
+              width: '40px',
+              height: '3px',
+              backgroundColor: isResizing ? '#3b82f6' : '#9ca3af',
+              borderRadius: '2px',
+              transition: 'background-color 0.2s',
+            }}
+          />
+        </div>
+      )}
       </div>
     </>
   );

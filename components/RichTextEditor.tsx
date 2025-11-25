@@ -44,7 +44,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
     const ydocRef = useRef<Y.Doc | null>(null);
     const providerRef = useRef<WebsocketProvider | null>(null);
 
-    // 获取 WebSocket URL（从环境变量或使用当前页面的 hostname）
+    // 获取 WebSocket URL（从环境变量或使用默认值）
     // 参考 TestEditor.tsx 的实现方式
     const getWebSocketUrl = () => {
       // 优先使用环境变量（必须使用 NEXT_PUBLIC_ 前缀才能在客户端访问）
@@ -52,15 +52,9 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       let wsHost = process.env.NEXT_PUBLIC_WS_HOST;
       let wsPort = process.env.NEXT_PUBLIC_WS_PORT;
       
-      // 如果环境变量不存在或格式错误，使用当前页面的 hostname（客户端）或 localhost（服务端）
+      // 如果环境变量不存在或格式错误，使用默认值
       if (!wsHost || wsHost.trim() === '') {
-        if (typeof window !== 'undefined') {
-          // 客户端：使用当前页面的 hostname（支持 IP 地址访问）
-          wsHost = window.location.hostname;
-        } else {
-          // 服务端：使用 localhost
-          wsHost = 'localhost';
-        }
+        wsHost = 'localhost';
       } else {
         wsHost = wsHost.trim();
       }
@@ -81,17 +75,9 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       
       const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       
-      // 如果使用 HTTPS/WSS 且端口是 443，通过 Nginx 代理路径 /ws 访问（标准端口不需要在 URL 中指定）
-      // 否则直接使用配置的 host 和 port
-      if (protocol === 'wss:' && (wsPort === '443' || wsPort === '')) {
-        // 通过 Nginx 代理路径访问 WebSocket
-        const url = `${protocol}//${wsHost}/ws`;
-        return url;
-      } else {
-        // 直接连接 WebSocket 服务器
-        const url = `${protocol}//${wsHost}:${wsPort}`;
-        return url;
-      }
+      // 直接使用配置的 host 和 port
+      const url = `${protocol}//${wsHost}:${wsPort}`;
+      return url;
     };
 
     // 初始化 YJS 文档和 WebSocket Provider
@@ -110,7 +96,6 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
 
       // 创建 WebSocket Provider
       const wsUrl = getWebSocketUrl();
-      // const wsUrl ='ws://192.168.120.63:1234';
       const roomName = `document-${documentId}`;
       
       // 验证 URL 格式

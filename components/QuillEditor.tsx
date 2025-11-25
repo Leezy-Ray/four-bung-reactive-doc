@@ -16,7 +16,8 @@ import type { ContentDelta } from '@/types/content';
 import { ChartBlot } from '@/lib/quill/formats/chart';
 import { MultiColumnBlot } from '@/lib/quill/formats/multi-column';
 import { FileBlot } from '@/lib/quill/formats/file';
-import { registerQuillInstance } from '@/lib/quill/utils/quill-instance';
+import { ImageBlot } from '@/lib/quill/formats/image';
+import { registerQuillInstance, clearGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
 import CustomToolbarContainer from '@/components/CustomToolbarContainer';
 import SlashCommandTooltip from '@/components/SlashCommandTooltip';
 import ChartConfigDialog from '@/components/ChartConfigDialog';
@@ -64,6 +65,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
       rows: number;
       height: string;
       nodeIndex?: number;
+      blotNode?: HTMLElement; // 存储要编辑的 Blot DOM 节点
     } | null>(null);
 
     // 生成用户颜色（基于用户 ID）
@@ -117,6 +119,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             ChartBlot.register();
             MultiColumnBlot.register();
             FileBlot.register();
+            ImageBlot.register(); // 注册自定义 ImageBlot（覆盖默认的 image Blot）
             blotsRegistered = true;
           }
           
@@ -199,6 +202,23 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             registerQuillInstance(editorContainer, quill);
           }
 
+          // 设置多列布局编辑配置回调
+          // 这个回调会被 MultiColumnBlot 使用，用于打开编辑对话框
+          (quill as any).__multiColumnEditConfigCallback = (config: {
+            columns: number;
+            rows: number;
+            height: string;
+          }, domNode?: HTMLElement) => {
+            // 打开编辑对话框
+            setMultiColumnEditConfig({
+              columns: config.columns,
+              rows: config.rows,
+              height: config.height,
+              blotNode: domNode, // 保存 Blot 的 DOM 节点，用于后续更新
+            });
+            setShowMultiColumnDialog(true);
+          };
+
           setQuillReady(true);
         } catch (error) {
           console.error('Error initializing Quill:', error);
@@ -280,6 +300,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
         }
         
         quillRef.current = null;
+        clearGlobalQuillInstance(); // 清除全局 Quill 实例
         setQuillReady(false);
       };
     }, [yText, provider, initialContent]);
@@ -400,16 +421,56 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                 const quill = quillRef.current;
                 if (!quill) return;
                 
-                const selection = quill.getSelection(true);
-                const index = selection ? selection.index : quill.getLength();
-                
-                // 插入多列布局（注意：blotName 是 'multiColumn'，不是 'multi-column'）
-                quill.insertEmbed(index, 'multiColumn', config, 'user');
-                
-                // 移动光标到插入位置之后
-                setTimeout(() => {
-                  quill.setSelection(index + 1, 0, 'user');
-                }, 0);
+                if (multiColumnEditConfig && multiColumnEditConfig.blotNode) {
+                  // 编辑模式：更新现有的多列布局
+                  const blotNode = multiColumnEditConfig.blotNode;
+                  
+                  // 更新 DOM 属性
+                  blotNode.setAttribute('data-columns', config.columns.toString());
+                  blotNode.setAttribute('data-rows', config.rows.toString());
+                  blotNode.setAttribute('data-height', config.height);
+                  
+                  // 重新计算总高度
+                  const cellHeight = config.height || '500px';
+                  const cellHeightNum = parseInt(cellHeight.replace('px', '')) || 500;
+                  const gap = 8;
+                  const padding = 16;
+                  const rowsCount = config.rows || 1;
+                  const totalHeight = rowsCount * cellHeightNum + (rowsCount - 1) * gap + padding;
+                  
+                  blotNode.style.height = `${totalHeight}px`;
+                  blotNode.style.minHeight = `${totalHeight}px`;
+                  
+                  // 查找对应的 Blot 实例并重新渲染
+                  try {
+                    // 使用 Quill 的 scroll.find() 查找 Blot 实例
+                    const blot = (quill as any).scroll.find(blotNode, true);
+                    if (blot && typeof blot.renderLayout === 'function') {
+                      // 延迟渲染，确保 DOM 更新完成
+                      setTimeout(() => {
+                        blot.renderLayout();
+                      }, 0);
+                    }
+                  } catch (e) {
+                    console.warn('Failed to find Blot instance for re-render:', e);
+                    // 如果找不到 Blot，至少触发 Quill 更新
+                    if (typeof (quill as any).update === 'function') {
+                      (quill as any).update('user');
+                    }
+                  }
+                } else {
+                  // 插入模式：插入新的多列布局
+                  const selection = quill.getSelection(true);
+                  const index = selection ? selection.index : quill.getLength();
+                  
+                  // 插入多列布局
+                  quill.insertEmbed(index, 'multiColumn', config, 'user');
+                  
+                  // 移动光标到插入位置之后
+                  setTimeout(() => {
+                    quill.setSelection(index + 1, 0, 'user');
+                  }, 0);
+                }
                 
                 setShowMultiColumnDialog(false);
                 setMultiColumnEditConfig(null);

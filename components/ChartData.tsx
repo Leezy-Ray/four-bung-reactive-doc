@@ -1,6 +1,6 @@
 'use client';
 
-import  { useState, useEffect, useRef, useMemo } from 'react';
+import  { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import ReactECharts from 'echarts-for-react';
 
 interface ChartData {
@@ -27,7 +27,9 @@ interface ChartDataProps {
   endYear?: string;
   yAxisMin?: number;
   yAxisMax?: number;
+  height?: string; // 图表高度
   editable?: boolean; // 是否可编辑参数
+  onHeightUpdate?: (height: string) => void; // 高度更新回调
 }
 
 export default function ChartDataComponent({
@@ -36,7 +38,9 @@ export default function ChartDataComponent({
   endYear = '2025',
   yAxisMin,
   yAxisMax,
+  height = '400px',
   editable = false,
+  onHeightUpdate,
 }: ChartDataProps) {
   const [metrics, setMetrics] = useState<Metric[]>([]);
   const [selectedMetricId, setSelectedMetricId] = useState<string>(metricId.toString());
@@ -49,6 +53,12 @@ export default function ChartDataComponent({
   const [localYAxisMin, setLocalYAxisMin] = useState<string>(yAxisMin?.toString() || '');
   const [localYAxisMax, setLocalYAxisMax] = useState<string>(yAxisMax?.toString() || '');
   const [showConfig, setShowConfig] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [localHeight, setLocalHeight] = useState<string | null>(null);
+  const localHeightRef = useRef<string | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const [containerReady, setContainerReady] = useState(false);
   
   // 使用useRef存储allDailyData，确保在tooltip formatter中访问到正确的数据
   const allDailyDataRef = useRef<Record<string, Array<{ value: number; isOriginal: boolean } | null>>>({});
@@ -107,6 +117,115 @@ export default function ChartDataComponent({
     setLocalYAxisMin(yAxisMin?.toString() || '');
     setLocalYAxisMax(yAxisMax?.toString() || '');
   }, [metricId, startYear, endYear, yAxisMin, yAxisMax]);
+
+  // 同步外部传入的高度变化（当 height prop 更新时，清除本地状态）
+  useEffect(() => {
+    // 只在非拖拽状态下，且 height prop 确实变化时才清除本地状态
+    if (!isResizing && localHeight && localHeight !== height) {
+      setLocalHeight(null);
+    }
+  }, [height, isResizing, localHeight]);
+
+  // 检查容器是否准备好（有有效高度）
+  useEffect(() => {
+    if (containerRef.current && chartData) {
+      const checkReady = () => {
+        if (containerRef.current && containerRef.current.clientHeight > 0 && containerRef.current.clientWidth > 0) {
+          setContainerReady(true);
+        } else {
+          setContainerReady(false);
+          // 如果还没准备好，延迟再检查（最多检查10次）
+          let checkCount = 0;
+          const maxChecks = 10;
+          const intervalId = setInterval(() => {
+            checkCount++;
+            if (containerRef.current && containerRef.current.clientHeight > 0 && containerRef.current.clientWidth > 0) {
+              setContainerReady(true);
+              clearInterval(intervalId);
+            } else if (checkCount >= maxChecks) {
+              // 如果检查了10次还没准备好，强制设置为true（避免无限等待）
+              setContainerReady(true);
+              clearInterval(intervalId);
+            }
+          }, 100);
+          return () => clearInterval(intervalId);
+        }
+      };
+      checkReady();
+    } else {
+      setContainerReady(false);
+    }
+  }, [height, localHeight, chartData]);
+
+  // 处理拖动调整高度
+  useEffect(() => {
+    if (!isResizing || !containerRef.current || !onHeightUpdate || !editable) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!containerRef.current) return;
+
+      const containerRect = containerRef.current.getBoundingClientRect();
+      const newHeight = e.clientY - containerRect.top;
+
+      const minHeight = 100;
+      const maxHeight = 2000;
+
+      if (newHeight >= minHeight && newHeight <= maxHeight) {
+        const newHeightStr = `${Math.round(newHeight)}px`;
+        localHeightRef.current = newHeightStr;
+
+        if (rafIdRef.current !== null) {
+          cancelAnimationFrame(rafIdRef.current);
+        }
+
+        rafIdRef.current = requestAnimationFrame(() => {
+          setLocalHeight(localHeightRef.current);
+          rafIdRef.current = null;
+        });
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      const finalHeight = localHeightRef.current;
+      if (finalHeight && onHeightUpdate) {
+        // 先更新本地状态，确保 UI 显示正确
+        setLocalHeight(finalHeight);
+        // 然后调用回调更新 DOM 和 Blot
+        // 使用 setTimeout 确保状态更新后再调用回调
+        setTimeout(() => {
+          onHeightUpdate(finalHeight);
+          // 回调完成后，清除本地状态，让组件使用新的 height prop
+          setTimeout(() => {
+            setLocalHeight(null);
+          }, 0);
+        }, 0);
+      } else {
+        setLocalHeight(null);
+      }
+      localHeightRef.current = null;
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, [isResizing, editable, onHeightUpdate]);
 
   // 辅助函数：计算一年中的第几天
   const getDayOfYear = (month: number, day: number): number => {
@@ -312,8 +431,16 @@ export default function ChartDataComponent({
     );
   }
 
+  // 确保容器有明确的高度，避免 ECharts 报错
+  // 如果没有 onHeightUpdate（在多列布局中），使用 100% 高度；否则使用固定高度
+  const isInMultiColumn = !onHeightUpdate;
+  const containerHeight = localHeight || height;
+  const heightValue = isInMultiColumn 
+    ? '100%' 
+    : (typeof containerHeight === 'string' ? containerHeight : `${containerHeight}px`);
+
   return (
-    <div className="relative" style={{ width: '100%', height: '100%', minHeight: '400px', display: 'flex', flexDirection: 'column', flex: 1 }}>
+    <div className="relative" style={{ width: '100%', height: heightValue, minHeight: isInMultiColumn ? '100%' : heightValue, display: 'flex', flexDirection: 'column' }}>
       {editable && (
         <div className="mb-2 flex justify-end">
           <button
@@ -418,12 +545,72 @@ export default function ChartDataComponent({
       )}
 
       {chartData && (
-        <div className="bg-white p-4 rounded-lg shadow" style={{ flex: '1 1 0%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          <ReactECharts 
-            option={chartOption} 
-            notMerge={true}
-            style={{ height: '100%', width: '100%', minHeight: 0, flex: 1 }} 
-          />
+        <div 
+          ref={containerRef}
+          className="bg-white p-4 rounded-lg shadow" 
+          style={{ 
+            display: 'flex', 
+            flexDirection: 'column', 
+            overflow: 'hidden',
+            position: 'relative',
+            width: '100%',
+            height: isInMultiColumn ? '100%' : (localHeight || height),
+            minHeight: isInMultiColumn ? '100%' : (localHeight || height),
+          }}
+        >
+          <div style={{ flex: 1, minHeight: 0, width: '100%', position: 'relative', overflow: 'hidden' }}>
+            {containerReady && (
+              <ReactECharts 
+                option={chartOption} 
+                notMerge={true}
+                style={{ height: '100%', width: '100%', minHeight: '200px' }} 
+              />
+            )}
+          </div>
+          {editable && onHeightUpdate && (
+            <div
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsResizing(true);
+                localHeightRef.current = height;
+              }}
+              style={{
+                position: 'absolute',
+                bottom: 0,
+                left: 0,
+                right: 0,
+                height: '8px',
+                cursor: 'row-resize',
+                backgroundColor: isResizing ? '#3b82f6' : 'transparent',
+                transition: 'background-color 0.2s',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 200,
+              }}
+              onMouseEnter={(e) => {
+                if (!isResizing) {
+                  e.currentTarget.style.backgroundColor = '#e5e7eb';
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (!isResizing) {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                }
+              }}
+            >
+              <div
+                style={{
+                  width: '40px',
+                  height: '3px',
+                  backgroundColor: isResizing ? '#3b82f6' : '#9ca3af',
+                  borderRadius: '2px',
+                  transition: 'background-color 0.2s',
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

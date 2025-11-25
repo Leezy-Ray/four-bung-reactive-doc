@@ -54,15 +54,14 @@ export default function MultiColumnConfigDialog({
   onClose,
   onInsert,
   position,
-  quillInstance,
   initialConfig,
   isEditMode = false,
   centerMode = false,
 }: MultiColumnConfigDialogProps) {
   const [config, setConfig] = useState({
-    columns: initialConfig?.columns || 2,
+    columns: initialConfig?.columns || 3,
     rows: initialConfig?.rows || 1,
-    height: initialConfig?.height || '200px',
+    height: initialConfig?.height || '500px',
   });
   // 用于存储列数和行数的字符串值，允许为空以便用户删除
   const [columnsInput, setColumnsInput] = useState(String(initialConfig?.columns || 2));
@@ -85,7 +84,7 @@ export default function MultiColumnConfigDialog({
         setConfig({
           columns: 2,
           rows: 1,
-          height: '200px',
+          height: '500px',
         });
         setColumnsInput('2');
         setRowsInput('1');
@@ -102,31 +101,9 @@ export default function MultiColumnConfigDialog({
           x: window.innerWidth / 2,
           y: window.innerHeight / 2,
         });
-      } else if (quillInstance) {
-        const range = quillInstance.getSelection(true);
-        if (range) {
-          const bounds = quillInstance.getBounds(range.index);
-          if (bounds) {
-            // 获取 Quill 编辑器容器
-            const container = quillInstance.container;
-            if (container) {
-              const containerRect = container.getBoundingClientRect();
-              // 计算光标右侧位置（光标位置作为对话框左上角）
-              const cursorX = containerRect.left + bounds.left + bounds.width;
-              const cursorY = containerRect.top + bounds.top;
-              
-              setDialogPosition({
-                x: cursorX,
-                y: cursorY,
-              });
-            } 
-          }
-        }
-      } else if (position) {
-        setDialogPosition(position);
-      }
+      } 
     }
-  }, [open, quillInstance, position, centerMode]);
+  }, [open, position, centerMode]);
 
   // 点击外部关闭
   useEffect(() => {
@@ -138,15 +115,14 @@ export default function MultiColumnConfigDialog({
       }
     };
 
-    // 延迟添加事件监听器，避免立即触发
-    setTimeout(() => {
+    
       document.addEventListener('mousedown', handleClickOutside);
-    }, 0);
+   
 
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   // ESC 键关闭
   useEffect(() => {
@@ -162,7 +138,7 @@ export default function MultiColumnConfigDialog({
     return () => {
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   const handleInsert = () => {
     onInsert({
@@ -277,24 +253,6 @@ export default function MultiColumnConfigDialog({
           />
         </div>
 
-        <div>
-          <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '4px', color: '#374151' }}>
-            每个单元格高度:
-          </label>
-          <input
-            type="text"
-            value={config.height}
-            onChange={(e) => setConfig(prev => ({ ...prev, height: e.target.value }))}
-            placeholder="例如: 200px"
-            style={{
-              width: '100%',
-              padding: '6px 8px',
-              border: '1px solid #d1d5db',
-              borderRadius: '4px',
-              fontSize: '14px',
-            }}
-          />
-        </div>
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>

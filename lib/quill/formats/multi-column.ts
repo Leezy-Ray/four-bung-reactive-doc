@@ -3,7 +3,7 @@ import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import Quill from 'quill';
 import MultiColumnLayout from '@/components/MultiColumnLayout';
-import { getQuillInstanceFromNode } from '@/lib/quill/utils/quill-instance';
+import { getGlobalQuillInstance, getQuillInstanceFromNode } from '@/lib/quill/utils/quill-instance';
 
 // 获取 BlockEmbed 类
 const BlockEmbed = Quill.import('blots/block/embed') as any;
@@ -30,21 +30,27 @@ export class MultiColumnBlot extends BlockEmbed {
     private static isRegistered = false;
     
     private reactRoot: Root | null = null;
+    private cachedQuillInstance: Quill | null = null; // 缓存 Quill 实例，避免频繁查找
+    
     constructor(scroll: any, domNode: HTMLElement) {
+
         super(scroll, domNode);
       }
 
     attach() {
+
       super.attach();
-      // 延迟渲染，确保 DOM 已经完全准备好
+      // 延迟渲染，确保 DOM 已经完全插入到 Quill 的文档树中
+      // 根据 Parchment 文档，attach() 在 DOM 节点插入后调用，但此时可能还未完全挂载到 .ql-container
       setTimeout(() => {
         this.renderLayout();
       }, 0);
     }
     static create(value: MultiColumnValue) {
+
       if (!value || typeof value !== 'object') {
         console.warn('MultiColumnBlot.create: Invalid value', value);
-        value = { columns: 2, rows: 1, height: '200px', items: [] } as MultiColumnValue;
+        value = { columns: 2, rows: 1, height: '500px', items: [] } as MultiColumnValue;
       }
 
       const node = document.createElement(this.tagName);
@@ -62,11 +68,12 @@ export class MultiColumnBlot extends BlockEmbed {
 
       // 设置样式，使其占据文档流空间
       // height 是每个单元格的高度，总高度 = 行数 * 每个单元格高度 + gap + padding
-      const cellHeight = value.height || '200px';
+      const cellHeight = value.height || '500px';
       const cellHeightNum = parseInt(cellHeight.replace('px', '')) || 200;
       const gap = 8; // gap 是 8px
       const padding = 16; // padding 是 8px * 2
-      const totalHeight = (value.rows || 1) * cellHeightNum + (value.rows || 1 - 1) * gap + padding;
+      const rowsCount = value.rows || 1;
+      const totalHeight = rowsCount * cellHeightNum + (rowsCount - 1) * gap + padding;
       
       node.style.position = 'relative';
       node.style.width = '100%';
@@ -80,9 +87,10 @@ export class MultiColumnBlot extends BlockEmbed {
     }
 
     static value(node: HTMLElement): MultiColumnValue {
+
       const columns = parseInt(node.getAttribute('data-columns') || '2', 10);
       const rows = parseInt(node.getAttribute('data-rows') || '1', 10);
-      const height = node.getAttribute('data-height') || '200px'; // 每个单元格的高度
+      const height = node.getAttribute('data-height') || '500px'; // 每个单元格的高度
       const items: MultiColumnValue['items'] = [];
 
       // 从 DOM 中读取 items（如果有保存的话）
@@ -106,6 +114,7 @@ export class MultiColumnBlot extends BlockEmbed {
    
 
     renderLayout() {
+
       const domNode = this.domNode as HTMLElement;
       if (!domNode || !(domNode instanceof HTMLElement)) {
         console.warn('MultiColumnBlot: domNode is not a valid HTMLElement');
@@ -114,17 +123,37 @@ export class MultiColumnBlot extends BlockEmbed {
       
       const value = (this.constructor as typeof MultiColumnBlot).value(domNode);
 
-      // 获取 Quill 实例：直接从 WeakMap 中获取，无需 DOM 查找
-      // 这样更高效，也更可靠
-      let quill: Quill | null = getQuillInstanceFromNode(domNode);
 
+
+      
+      // 获取 Quill 实例：优先使用全局实例（无需 DOM 查找）
+      // 根据 Parchment 文档，Blot 的注册只是注册类定义，不会自动挂载
+      // 挂载是在 Quill 插入内容时自动调用的（create -> constructor -> attach）
+      let quill: Quill | null = this.cachedQuillInstance || getGlobalQuillInstance();
+
+      // 如果全局实例不存在，尝试通过 DOM 查找（向后兼容）
+      if (!quill) {
+        quill = getQuillInstanceFromNode(domNode);
+      }
+
+      // 如果找到了实例，缓存它
+      if (quill) {
+        this.cachedQuillInstance = quill;
+      } else if (this.cachedQuillInstance) {
+        // 如果当前找不到，但之前有缓存，使用缓存的实例
+        quill = this.cachedQuillInstance;
+      }
 
       if (!quill) {
-        console.warn('MultiColumnBlot: Quill instance not found', {
-          hasContainerElement: !!domNode.closest('.ql-container'),
-          hasEditorElement: !!domNode.closest('.ql-editor'),
-          domNodeClass: domNode.className,
-        });
+        // 只在完全没有实例时才警告
+        if (process.env.NODE_ENV === 'development') {
+          console.warn('MultiColumnBlot: Quill instance not found', {
+            hasGlobalInstance: !!getGlobalQuillInstance(),
+            hasContainerElement: !!domNode.closest('.ql-container'),
+            hasEditorElement: !!domNode.closest('.ql-editor'),
+            domNodeClass: domNode.className,
+          });
+        }
         return;
       }
 
@@ -143,6 +172,15 @@ export class MultiColumnBlot extends BlockEmbed {
       // 获取编辑配置回调（从 Quill 实例上获取）
       const onEditConfig = (quill as any).__multiColumnEditConfigCallback;
       
+      // 包装 onEditConfig，传递当前 Blot 的 DOM 节点
+      const wrappedOnEditConfig = onEditConfig ? (config: {
+        columns: number;
+        rows: number;
+        height: string;
+      }) => {
+        onEditConfig(config, domNode);
+      } : undefined;
+      
       const layoutElement = React.createElement(MultiColumnLayout, {
         columns: value.columns,
         rows: value.rows || 1,
@@ -150,7 +188,7 @@ export class MultiColumnBlot extends BlockEmbed {
         items: value.items,
         editable,
         quillInstance: quill,
-        onEditConfig: onEditConfig,
+        onEditConfig: wrappedOnEditConfig,
         onConfigUpdate: (newConfig: { columns: number; rows: number; height: string }) => {
           // 更新配置
           const updatedValue: MultiColumnValue = {
@@ -162,11 +200,12 @@ export class MultiColumnBlot extends BlockEmbed {
 
           // 更新 DOM 属性
           // height 是每个单元格的高度，总高度 = 行数 * 每个单元格高度 + gap + padding
-          const cellHeight = updatedValue.height || '200px';
+          const cellHeight = updatedValue.height || '500px';
           const cellHeightNum = parseInt(cellHeight.replace('px', '')) || 200;
           const gap = 8;
           const padding = 16;
-          const totalHeight = updatedValue.rows * cellHeightNum + (updatedValue.rows - 1) * gap + padding;
+          const rowsCount = updatedValue.rows || 1;
+          const totalHeight = rowsCount * cellHeightNum + (rowsCount - 1) * gap + padding;
           
           domNode.setAttribute('data-columns', updatedValue.columns.toString());
           domNode.setAttribute('data-rows', updatedValue.rows.toString());
@@ -182,15 +221,37 @@ export class MultiColumnBlot extends BlockEmbed {
             (quill as any).update('user');
           }
         },
-        onItemInsert: (columnIndex: number, type: 'image' | 'chart', data: any) => {
+        onItemInsert: (cellId: string, type: 'image' | 'chart', data: any) => {
           // 更新 items（用于在 MultiColumnLayout 中显示）
+          // 解析 cellId 为 rowIndex 和 columnIndex
+          const [rowIndexStr, columnIndexStr] = cellId.split('-');
+          const rowIndex = parseInt(rowIndexStr, 10);
+          const columnIndex = parseInt(columnIndexStr, 10);
+          
           const newItems = [...value.items];
-          const existingIndex = newItems.findIndex(item => item.columnIndex === columnIndex);
+          // 查找是否已存在该 cellId 的 item
+          const existingIndex = newItems.findIndex(item => {
+            if ((item as any).cellId === cellId) return true;
+            // 兼容旧格式：如果没有 cellId，使用 columnIndex 和 rowIndex 判断
+            if (!(item as any).cellId && item.columnIndex === columnIndex) {
+              // 需要进一步判断是否在同一行（通过 items 的位置推断）
+              // 这里简化处理：如果 columnIndex 匹配，就更新
+              return true;
+            }
+            return false;
+          });
           
           if (existingIndex >= 0) {
-            newItems[existingIndex] = { columnIndex, type, data };
+            // 更新现有 item，添加 cellId
+            newItems[existingIndex] = { 
+              columnIndex, 
+              cellId, 
+              type, 
+              data 
+            };
           } else {
-            newItems.push({ columnIndex, type, data });
+            // 添加新 item
+            newItems.push({ columnIndex, cellId, type, data });
           }
 
           // 更新 value
@@ -213,9 +274,15 @@ export class MultiColumnBlot extends BlockEmbed {
             (quill as any).update('user');
           }
         },
-        onItemRemove: (columnIndex: number) => {
+        onItemRemove: (cellId: string) => {
           // 移除 item
-          const newItems = value.items.filter(item => item.columnIndex !== columnIndex);
+          const newItems = value.items.filter(item => {
+            // 优先使用 cellId 匹配
+            if ((item as any).cellId === cellId) return false;
+            // 兼容旧格式：如果没有 cellId，解析 cellId 并匹配 columnIndex
+            // 但这样不够精确，所以只匹配有 cellId 的
+            return true;
+          });
 
           // 更新 value
           const updatedValue: MultiColumnValue = {
@@ -239,15 +306,16 @@ export class MultiColumnBlot extends BlockEmbed {
       // 如果 root 已存在，直接更新；否则创建新的 root
       if (this.reactRoot) {
         this.reactRoot.render(layoutElement);
-        console.log('MultiColumnBlot: React component updated');
+
       } else {
         this.reactRoot = createRoot(mount);
         this.reactRoot.render(layoutElement);
-        console.log('MultiColumnBlot: React component created and rendered', { mount, layoutElement });
+
       }
     }
 
     detach() {
+
       if (this.reactRoot) {
         const rootToUnmount = this.reactRoot;
         this.reactRoot = null;
@@ -260,11 +328,14 @@ export class MultiColumnBlot extends BlockEmbed {
           }
         });
       }
+      // 清理缓存的 Quill 实例
+      this.cachedQuillInstance = null;
       super.detach();
     }
 
     // 静态方法：注册 MultiColumnBlot
     static register(QuillClass?: typeof Quill, quillInstance?: Quill) {
+
       // 检查是否已经注册过，避免重复注册导致无限递归
       if (MultiColumnBlot.isRegistered) {
         return;
@@ -284,7 +355,7 @@ export class MultiColumnBlot extends BlockEmbed {
           MultiColumnBlot.isRegistered = true;
           return;
         }
-        console.log('MultiColumnBlot registration failed:', e);
+
       }
     }
 }

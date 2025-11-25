@@ -76,7 +76,7 @@ export function TocItemComponent({
   return (
     <div className="ml-4">
       <div
-        className={`flex items-center justify-between px-2 py-1 rounded hover:bg-gray-100 cursor-pointer ${
+        className={`group flex items-center justify-between px-2 py-1 rounded hover:bg-gray-100 cursor-pointer ${
           isSelected ? 'bg-blue-100' : ''
         }`}
         onClick={handleItemClick}
@@ -102,17 +102,17 @@ export function TocItemComponent({
           <>
             <span
               className={`${
-                depth === 0 ? 'font-medium' : depth === 1 ? 'font-normal' : 'text-gray-600'
+                depth === 0 ? 'font-medium' : depth === 1 ? 'font-normal' : ''
               } flex items-center gap-1`}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 onStartEditing(item);
               }}
             >
-              <span className="text-gray-400">📄</span>
+              <span>📄</span>
               {item.title}
             </span>
-            <div className="flex space-x-1">
+            <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -124,17 +124,45 @@ export function TocItemComponent({
                   const parentId = isPublic ? item.id : (item.nodeId || item.id);
                   onCreateNewDoc(parentId, isPublic);
                 }}
-                className="text-xs bg-blue-500 hover:bg-blue-600 text-white rounded px-2 py-1"
+                className="p-1.5 rounded hover:bg-blue-100 transition-colors flex items-center justify-center"
                 title="新增文档"
               >
-                新增
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="text-blue-600"
+                >
+                  <path d="M12 5v14" />
+                  <path d="M5 12h14" />
+                </svg>
               </button>
               <button
                 onClick={handleDelete}
-                className="text-xs bg-red-500 hover:bg-red-600 text-white rounded px-2 py-1"
+                className="p-1.5 rounded hover:bg-red-100 transition-colors flex items-center justify-center"
                 title="删除此文档"
               >
-                删除
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="text-red-600"
+                >
+                  <path d="M18 6L6 18" />
+                  <path d="M6 6l12 12" />
+                </svg>
               </button>
             </div>
           </>

@@ -21,6 +21,7 @@ import {
   documentResourcesPrivate,
   nodes,
   nodesUser,
+  emailVerificationCodes,
   DocumentPublic,
   NewDocumentPublic,
   DocumentPrivate,
@@ -29,6 +30,8 @@ import {
   NewResource,
   DocumentResourcePublic,
   NewDocumentResourcePublic,
+  EmailVerificationCode,
+  NewEmailVerificationCode,
   DocumentResourcePrivate,
   NewDocumentResourcePrivate,
   Node,
@@ -722,6 +725,75 @@ export async function createGuestUser() {
     .returning();
   
   return guestUser;
+}
+
+// ========== 邮箱验证码相关操作 ==========
+
+// 生成6位数字验证码
+function generateVerificationCode(): string {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
+// 创建验证码
+export async function createVerificationCode(email: string): Promise<string> {
+  // 删除该邮箱的旧验证码
+  await db
+    .delete(emailVerificationCodes)
+    .where(eq(emailVerificationCodes.email, email));
+
+  // 生成新验证码
+  const code = generateVerificationCode();
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10分钟后过期
+
+  await db.insert(emailVerificationCodes).values({
+    email,
+    code,
+    expiresAt,
+    used: false,
+  });
+
+  return code;
+}
+
+// 验证验证码
+export async function verifyCode(
+  email: string,
+  code: string
+): Promise<boolean> {
+  const now = new Date();
+  
+  const [verificationCode] = await db
+    .select()
+    .from(emailVerificationCodes)
+    .where(
+      and(
+        eq(emailVerificationCodes.email, email),
+        eq(emailVerificationCodes.code, code),
+        eq(emailVerificationCodes.used, false),
+        gte(emailVerificationCodes.expiresAt, now)
+      )
+    )
+    .limit(1);
+
+  if (!verificationCode) {
+    return false;
+  }
+
+  // 标记验证码为已使用
+  await db
+    .update(emailVerificationCodes)
+    .set({ used: true })
+    .where(eq(emailVerificationCodes.id, verificationCode.id));
+
+  return true;
+}
+
+// 清理过期的验证码（可选，用于定期清理）
+export async function cleanupExpiredCodes(): Promise<void> {
+  const now = new Date();
+  await db
+    .delete(emailVerificationCodes)
+    .where(lte(emailVerificationCodes.expiresAt, now));
 }
 
 // ========== 权限相关操作 ==========

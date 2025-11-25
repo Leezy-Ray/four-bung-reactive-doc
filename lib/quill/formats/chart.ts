@@ -8,13 +8,14 @@ import { getQuillInstanceFromNode } from '@/lib/quill/utils/quill-instance';
 // 获取 BlockEmbed 类
 const BlockEmbed = Quill.import('blots/block/embed') as any;
 
-// 图表 Blot 的值类型（只包含 5 个参数）
+// 图表 Blot 的值类型（包含高度参数）
 export type ChartBlotValue = {
   metricId: number;
   startYear?: string;
   endYear?: string;
   yAxisMin?: number;
   yAxisMax?: number;
+  height?: string; // 图表高度
 };
 
 // 直接声明 ChartBlot 类
@@ -43,19 +44,21 @@ export class ChartBlot extends BlockEmbed {
       return document.createElement('div');
     }
     
+    const chartHeight = value.height || '400px';
     node.setAttribute('data-chart-metric-id', value.metricId?.toString() || '0');
     node.setAttribute('data-chart-start-year', value.startYear || '2021');
     node.setAttribute('data-chart-end-year', value.endYear || '2025');
     node.setAttribute('data-chart-y-axis-min', value.yAxisMin?.toString() || '');
     node.setAttribute('data-chart-y-axis-max', value.yAxisMax?.toString() || '');
+    node.setAttribute('data-chart-height', chartHeight);
     node.classList.add(this.className);
     node.classList.add('ql-chart-wrapper');
     
     // 设置样式，使其占据文档流空间
     node.style.position = 'relative';
     node.style.width = '100%';
-    node.style.height = '400px'; // 设置明确的高度，而不是 min-height
-    node.style.minHeight = '400px'; // 保留 min-height 作为最小高度
+    node.style.height = chartHeight; // 使用配置的高度
+    node.style.minHeight = chartHeight; // 保留 min-height 作为最小高度
     node.style.margin = '0';
     node.style.padding = '0';
     node.style.overflow = 'visible';
@@ -72,6 +75,7 @@ export class ChartBlot extends BlockEmbed {
       endYear: node.getAttribute('data-chart-end-year') || '2025',
       yAxisMin: node.getAttribute('data-chart-y-axis-min') ? parseFloat(node.getAttribute('data-chart-y-axis-min')!) : undefined,
       yAxisMax: node.getAttribute('data-chart-y-axis-max') ? parseFloat(node.getAttribute('data-chart-y-axis-max')!) : undefined,
+      height: node.getAttribute('data-chart-height') || '400px',
     };
   }
 
@@ -97,6 +101,7 @@ export class ChartBlot extends BlockEmbed {
       return;
     }
     
+    // 先读取当前 DOM 中的高度（可能已经被 onHeightUpdate 更新）
     const value = (this.constructor as typeof ChartBlot).value(domNode);
     
     // 获取 Quill 实例（用于检查是否可编辑）
@@ -110,7 +115,22 @@ export class ChartBlot extends BlockEmbed {
       endYear: value.endYear,
       yAxisMin: value.yAxisMin,
       yAxisMax: value.yAxisMax,
+      height: value.height || '400px',
       editable,
+      onHeightUpdate: (newHeight: string) => {
+        // 更新 DOM 属性
+        domNode.setAttribute('data-chart-height', newHeight);
+        domNode.style.height = newHeight;
+        domNode.style.minHeight = newHeight;
+        
+        // 重新渲染组件以更新 height prop
+        this.renderChart();
+        
+        // 通知 Quill 内容已更改
+        if (quill && typeof (quill as any).update === 'function') {
+          (quill as any).update('user');
+        }
+      },
     });
     
     // 如果 root 已存在，直接更新；否则创建新的 root

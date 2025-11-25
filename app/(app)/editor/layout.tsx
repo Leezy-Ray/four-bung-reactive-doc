@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { EditorProvider } from './context';
 import type { ContentDelta } from '@/types/content';
@@ -18,6 +18,9 @@ import { useItemContentLoader } from '@/hooks/useItemContentLoader';
 import type { RichTextEditorHandle } from '@/components/RichTextEditor';
 import { updateItemContent } from '@/lib/editor/tree-utils';
 
+const SIDEBAR_MIN_WIDTH = 200; // 最小宽度（像素）
+const SIDEBAR_DEFAULT_WIDTH = 320; // 默认宽度（像素）
+
 export default function EditorLayout({
   children,
 }: {
@@ -25,6 +28,9 @@ export default function EditorLayout({
 }) {
   const { data: session } = useSession();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
+  const [isResizing, setIsResizing] = useState(false);
+  const sidebarRef = useRef<HTMLDivElement>(null);
   const [selectedItem, setSelectedItem] = useState<TocItem | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState>(null);
   const editorRefFromProvider = useRef<RichTextEditorHandle | null>(null);
@@ -184,6 +190,44 @@ export default function EditorLayout({
     [selectedItem, setTocItems, setUserItems, tocItems]
   );
 
+  // 处理拖拽开始
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsResizing(true);
+  }, []);
+
+  // 处理拖拽
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizing) return;
+
+      const newWidth = e.clientX;
+      if (newWidth >= SIDEBAR_MIN_WIDTH) {
+        setSidebarWidth(newWidth);
+      } else {
+        setSidebarWidth(SIDEBAR_MIN_WIDTH);
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+    };
+
+    if (isResizing) {
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+    }
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+  }, [isResizing]);
+
   return (
     <>
       {/* 删除确认对话框 */}
@@ -201,21 +245,39 @@ export default function EditorLayout({
 
       <div className="flex h-screen bg-gray-50">
         {/* Left Sidebar */}
-        <EditorSidebar
-          isOpen={isSidebarOpen}
-          tocItems={tocItems}
-          userItems={userItems}
-          selectedItem={selectedItem}
-          editingItemId={editingItemId}
-          editingTitle={editingTitle}
-          onCreateNewDoc={createNewDoc}
-          onItemClick={handleItemClick}
-          onStartEditing={startEditingTitle}
-          onFinishEditing={finishEditingTitle}
-          onCancelEditing={cancelEditingTitle}
-          onSetEditingTitle={setEditingTitle}
-          onDeleteItem={openDeleteConfirm}
-        />
+        {isSidebarOpen && (
+          <>
+            <div
+              ref={sidebarRef}
+              style={{ width: `${sidebarWidth}px`, minWidth: `${SIDEBAR_MIN_WIDTH}px` }}
+              className="relative flex-shrink-0 h-full"
+            >
+              <EditorSidebar
+                isOpen={isSidebarOpen}
+                tocItems={tocItems}
+                userItems={userItems}
+                selectedItem={selectedItem}
+                editingItemId={editingItemId}
+                editingTitle={editingTitle}
+                onCreateNewDoc={createNewDoc}
+                onItemClick={handleItemClick}
+                onStartEditing={startEditingTitle}
+                onFinishEditing={finishEditingTitle}
+                onCancelEditing={cancelEditingTitle}
+                onSetEditingTitle={setEditingTitle}
+                onDeleteItem={openDeleteConfirm}
+              />
+            </div>
+            {/* 拖拽分隔条 */}
+            <div
+              onMouseDown={handleMouseDown}
+              className={`w-1 h-full bg-gray-300 hover:bg-blue-500 cursor-col-resize flex-shrink-0 transition-colors ${
+                isResizing ? 'bg-blue-500' : ''
+              }`}
+              style={{ touchAction: 'none' }}
+            />
+          </>
+        )}
 
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col overflow-hidden">
@@ -227,7 +289,7 @@ export default function EditorLayout({
             documentPermission={documentPermission}
             autoSaveEnabled={autoSaveEnabled}
             onToggleAutoSave={setAutoSaveEnabled}
-            onSave={saveCurrentContent}
+     
             session={session}
           />
 

@@ -41,22 +41,37 @@ export function EditorSidebar({
   if (!isOpen) return null;
 
   return (
-    <div className="w-80 bg-white border-r border-gray-200 flex flex-col">
-      <div className="p-4 border-b border-gray-200">
-        <h2 className="text-lg font-semibold mb-4">目录</h2>
-
+    <div className="h-full w-full bg-white border-r border-gray-200 flex flex-col overflow-hidden">
+      <div className="p-4 border-b border-gray-200 flex-shrink-0">
+        <h2 className="text-lg font-semibold mb-2">目录</h2>
+      </div>
+      <div className="flex-1 overflow-y-auto p-4">
         {/* 公共目录部分 */}
         <div className="mb-4">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-gray-700">- 公共目录</span>
+            <span className="text-sm font-medium">- 公共目录</span>
             <button
               onClick={() => {
                 onCreateNewDoc(null, true);
               }}
-              className="text-xs bg-blue-500 hover:bg-blue-600 text-white rounded px-2 py-1"
+              className="p-1.5 rounded hover:bg-blue-100 transition-colors flex items-center justify-center"
               title="新增公共文档"
             >
-              新增
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="text-blue-600"
+              >
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
             </button>
           </div>
 
@@ -93,15 +108,29 @@ export function EditorSidebar({
         {/* 私有目录部分 */}
         <div>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-gray-700">- 私有目录</span>
+            <span className="text-sm font-medium">- 私有目录</span>
             <button
               onClick={() => {
                 onCreateNewDoc(null, false);
               }}
-              className="text-xs bg-blue-500 hover:bg-blue-600 text-white rounded px-2 py-1"
+              className="p-1.5 rounded hover:bg-blue-100 transition-colors flex items-center justify-center"
               title="新增私有文档"
             >
-              新增
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="text-blue-600"
+              >
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
             </button>
           </div>
 

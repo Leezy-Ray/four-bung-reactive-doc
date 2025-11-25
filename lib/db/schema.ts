@@ -83,6 +83,20 @@ export const users = pgTable('users', {
   index('users_email_idx').on(table.email),
 ]);
 
+// 邮箱验证码表
+export const emailVerificationCodes = pgTable('email_verification_codes', {
+  id: serial('id').primaryKey(),
+  email: varchar('email', { length: 255 }).notNull(),
+  code: varchar('code', { length: 10 }).notNull(), // 验证码（6位数字）
+  expiresAt: timestamp('expires_at').notNull(), // 过期时间（10分钟）
+  used: boolean('used').notNull().default(false), // 是否已使用
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => [
+  index('email_verification_codes_email_idx').on(table.email),
+  index('email_verification_codes_code_idx').on(table.code),
+  index('email_verification_codes_expires_at_idx').on(table.expiresAt),
+]);
+
 // 用户目录表（nodes_user，用于存储用户专属的目录）
 export const nodesUser = pgTable('nodes_user', {
   id: serial('id').primaryKey(),
@@ -358,6 +372,9 @@ export type NewNode = typeof nodes.$inferInsert;
 
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
+
+export type EmailVerificationCode = typeof emailVerificationCodes.$inferSelect;
+export type NewEmailVerificationCode = typeof emailVerificationCodes.$inferInsert;
 
 export type NodesUser = typeof nodesUser.$inferSelect;
 export type NewNodesUser = typeof nodesUser.$inferInsert;

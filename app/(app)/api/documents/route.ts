@@ -5,7 +5,7 @@ import { documentsPublic, documentsPrivate } from '@/lib/db/schema';
 import { emptyDelta } from '@/types/content';
 import type { ContentDelta } from '@/types/content';
 
-// POST - 创建文档（纯粹创建文档，不负责创建目录）
+// POST - 创建文档（仅支持公共文档，私有文档必须通过 /api/nodes-user 创建）
 export async function POST(request: NextRequest) {
   try {
     const session = await auth();
@@ -30,13 +30,15 @@ export async function POST(request: NextRequest) {
       
       return NextResponse.json({ success: true, data: newDocument[0] });
     } else {
-      // 创建私有文档
-      const newDocument = await db.insert(documentsPrivate).values({
-        title: title || '新文档',
-        content: documentContent,
-      }).returning();
-      
-      return NextResponse.json({ success: true, data: newDocument[0] });
+      // 禁止直接创建私有文档，私有文档必须通过 /api/nodes-user 创建
+      // 这样可以确保每个私有文档都有对应的 nodes_user 记录，保持数据一致性
+      return NextResponse.json(
+        { 
+          success: false, 
+          error: '私有文档不能直接创建，请使用 /api/nodes-user 接口创建。这样可以确保每个私有文档都有对应的目录节点。' 
+        },
+        { status: 400 }
+      );
     }
 
   } catch (error: any) {

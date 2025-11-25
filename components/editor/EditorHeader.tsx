@@ -13,7 +13,7 @@ interface EditorHeaderProps {
   documentPermission: DocumentPermission;
   autoSaveEnabled: boolean;
   onToggleAutoSave: (enabled: boolean) => void;
-  onSave: () => Promise<void>;
+
   session: Session | null;
 }
 
@@ -27,7 +27,7 @@ export function EditorHeader({
   documentPermission,
   autoSaveEnabled,
   onToggleAutoSave,
-  onSave,
+  
   session,
 }: EditorHeaderProps) {
   return (
@@ -35,9 +35,40 @@ export function EditorHeader({
       <div className="flex items-center">
         <button
           onClick={onToggleSidebar}
-          className="mr-4 p-2 rounded-md hover:bg-gray-100"
+          className="mr-4 p-2 rounded-md hover:bg-gray-100 transition-colors flex items-center justify-center"
+          title={isSidebarOpen ? '隐藏目录' : '显示目录'}
         >
-          {isSidebarOpen ? '隐藏目录' : '显示目录'}
+          {isSidebarOpen ? (
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-gray-700"
+            >
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+          ) : (
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-gray-700"
+            >
+              <path d="M9 18l6-6-6-6" />
+            </svg>
+          )}
         </button>
         <h1 className="text-xl font-bold">
           {selectedItemTitle || '文档编辑器'}
@@ -102,12 +133,7 @@ export function EditorHeader({
         )}
 
         <span className="text-sm text-gray-500">{session?.user?.email}</span>
-        <button
-          className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md text-sm"
-          onClick={onSave}
-        >
-          保存
-        </button>
+       
         <button
           onClick={() => signOut({ callbackUrl: '/login' })}
           className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-md text-sm"

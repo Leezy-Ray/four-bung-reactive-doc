@@ -11,11 +11,80 @@ function RegisterForm() {
   const [email, setEmail] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [verificationCode, setVerificationCode] = useState("");
+  const [isSendingCode, setIsSendingCode] = useState(false);
+  const [countdown, setCountdown] = useState(0);
   
   // 从 URL 参数中获取重定向地址
   const redirectUrl = searchParams.get("redirectUrl") || "/editor";
 
   const { update: updateSession } = useSession();
+
+  // 倒计时效果
+  useEffect(() => {
+    if (countdown > 0) {
+      const timer = setTimeout(() => setCountdown(countdown - 1), 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [countdown]);
+
+  // 发送验证码
+  const handleSendCode = async () => {
+    const emailInput = document.getElementById("email") as HTMLInputElement;
+    const emailValue = emailInput?.value;
+
+    if (!emailValue) {
+      setError("请先输入邮箱地址");
+      return;
+    }
+
+    // 验证邮箱格式
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(emailValue)) {
+      setError("请输入有效的邮箱地址");
+      return;
+    }
+
+    setIsSendingCode(true);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/send-verification-code", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email: emailValue }),
+      });
+
+      const result = await response.json();
+
+      if (!result.success) {
+        setError(result.error || "发送验证码失败，请稍后重试");
+        setIsSendingCode(false);
+        return;
+      }
+
+      // 开发环境：如果返回了 devCode，显示在页面上
+      if (result.devCode) {
+        console.log("开发模式验证码:", result.devCode);
+        setError(`开发模式：验证码为 ${result.devCode}`);
+        // 自动填充验证码（仅开发环境）
+        setVerificationCode(result.devCode);
+      }
+
+      // 发送成功，开始倒计时（60秒）
+      setCountdown(60);
+      if (!result.devCode) {
+        setError(null);
+      }
+    } catch (err) {
+      console.error("Send code error:", err);
+      setError("发送验证码失败，请稍后重试");
+    } finally {
+      setIsSendingCode(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -25,6 +94,13 @@ function RegisterForm() {
     const formData = new FormData(e.currentTarget);
     const emailValue = formData.get("email") as string;
     const passwordValue = formData.get("password") as string;
+    const codeValue = formData.get("verificationCode") as string;
+
+    if (!codeValue || codeValue.length !== 6) {
+      setError("请输入6位验证码");
+      setIsLoading(false);
+      return;
+    }
 
     setEmail(emailValue);
 
@@ -38,6 +114,7 @@ function RegisterForm() {
         body: JSON.stringify({
           email: emailValue,
           password: passwordValue,
+          verificationCode: codeValue,
         }),
         credentials: "include", // 重要：包含 cookies
       });
@@ -48,7 +125,7 @@ function RegisterForm() {
         if (response.status === 409) {
           setError("该邮箱已被注册！");
         } else {
-          setError("注册失败，请稍后重试！");
+          setError(result.error || "注册失败，请稍后重试！");
         }
         setIsLoading(false);
         return;
@@ -97,6 +174,40 @@ function RegisterForm() {
               required
               type="email"
             />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <label
+              className="text-sm font-normal text-gray-600 dark:text-gray-400"
+              htmlFor="verificationCode"
+            >
+              验证码
+            </label>
+            <div className="flex gap-2">
+              <input
+                className="flex-1 rounded-md border border-gray-300 bg-gray-50 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-50"
+                id="verificationCode"
+                name="verificationCode"
+                placeholder="请输入6位验证码"
+                required
+                type="text"
+                maxLength={6}
+                value={verificationCode}
+                onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ""))}
+              />
+              <button
+                type="button"
+                onClick={handleSendCode}
+                disabled={isSendingCode || countdown > 0}
+                className="rounded-md bg-gray-500 px-4 py-2 text-sm font-medium text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                {isSendingCode
+                  ? "发送中..."
+                  : countdown > 0
+                  ? `${countdown}秒后重试`
+                  : "获取验证码"}
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-col gap-2">

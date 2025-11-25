@@ -17,7 +17,6 @@ export default function EditViewToggle({
   isEditMode, 
   onModeChange 
 }: EditViewToggleProps) {
-  console.log('EditViewToggle rendered', { isEditMode, hasQuill: !!quillInstance, hasOnModeChange: !!onModeChange });
 
   // 切换模式的函数
   const toggleEditViewMode = useCallback(() => {

@@ -35,47 +35,7 @@ export default function EditorPage() {
     }
   }, [contextEditorRef]);
 
-  // 保存为 JSON 文件
-  const handleSaveAsFile = useCallback(() => {
-    if (localEditorRef.current && typeof localEditorRef.current.getContent === 'function') {
-      const currentContent: ContentDelta = localEditorRef.current.getContent();
-      
-      // 先调用 onSave 保存到内存
-      if (onSave) {
-        onSave(currentContent);
-      }
-
-      // 构建要保存的 JSON 对象
-      const documentFile: DocumentFile = {
-        path: documentPath || '未命名文档',
-        content: currentContent,
-        savedAt: new Date().toISOString(),
-      };
-
-      // 转换为 JSON 字符串
-      const jsonString = JSON.stringify(documentFile, null, 2);
-      
-      // 创建 Blob 对象
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      
-      // 创建下载链接
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      
-      // 生成文件名（使用路径，替换特殊字符）
-      const fileName = `${(documentPath || 'document').replace(/[\/\\:*?"<>|]/g, '_')}_${new Date().toISOString().split('T')[0]}.json`;
-      link.download = fileName;
-      
-      // 触发下载
-      document.body.appendChild(link);
-      link.click();
-      
-      // 清理
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    }
-  }, [localEditorRef, documentPath, onSave]);
+  
 
   // 获取内容的函数（保存到数据库）
   const handleSave = async () => {
@@ -204,24 +164,14 @@ export default function EditorPage() {
           onChange={handleFileUpload}
           style={{ display: 'none' }}
         />
-        <button 
-          onClick={() => fileInputRef.current?.click()}
-          className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-md text-sm"
-        >
-          上传 JSON 文件
-        </button>
+
         <button 
           onClick={handleSave}
           className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md text-sm cursor-pointer transition-colors"
         >
           保存文档
         </button>
-        <button 
-          onClick={handleSaveAsFile}
-          className="bg-purple-500 hover:bg-purple-600 text-white px-4 py-2 rounded-md text-sm"
-        >
-          保存为 JSON 文件
-        </button>
+      
       </div>
     </div>
     </>

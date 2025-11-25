@@ -4,10 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-
-    "dev:ws:official": "cross-env PORT=1234 HOST=localhost npx @y/websocket-server",
-
-    "dev:test": "concurrently \"bun run dev\" \"bun run dev:ws:official\"",
+    "dev:ws": "cross-env PORT=1234 HOST=localhost npx @y/websocket-server",
+    "dev:test": "concurrently \"bun run dev\" \"bun run dev:ws\"",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
@@ -21,14 +19,15 @@
     "db:test-data": "bun run lib/db/test-future-metric-data.ts",
     "db:test-chart": "bun run lib/db/test-chart-data.ts",
     "db:check-columns": "bun run lib/db/check-table-columns.ts",
-            "db:create-admin": "bun run lib/db/create-admin.ts",
-            "db:create-users": "bun run lib/db/create-users.ts",
-            "db:init-folders": "bun run lib/db/init-user-folders.ts",
-            "db:fix-orphaned": "bun run lib/db/fix-orphaned-documents.ts",
-            "db:fix-nodes-user-root": "bun run lib/db/fix-nodes-user-root-documents.ts"
+    "db:create-admin": "bun run lib/db/create-admin.ts",
+    "db:create-users": "bun run lib/db/create-users.ts",
+    "db:init-folders": "bun run lib/db/init-user-folders.ts",
+    "db:fix-orphaned": "bun run lib/db/fix-orphaned-documents.ts",
+    "db:fix-nodes-user-root": "bun run lib/db/fix-nodes-user-root-documents.ts"
   },
   "dependencies": {
     "@types/lodash": "^4.17.20",
+    "@types/nodemailer": "^7.0.4",
     "@types/pg": "^8.15.6",
     "ai": "^3.0.0",
     "bcrypt-ts": "^5.0.0",
@@ -39,6 +38,7 @@
     "lodash": "^4.17.21",
     "next": "16.0.1",
     "next-auth": "^5.0.0-beta.30",
+    "nodemailer": "^7.0.10",
     "pg": "^8.16.3",
     "postgres": "^3.3.5",
     "quill": "^2.0.3",
