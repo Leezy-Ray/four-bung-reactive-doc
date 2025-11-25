@@ -149,25 +149,99 @@ export function useDocumentOperations({
   // 更新项目标题
   const updateItemTitle = useCallback(async (itemId: number, newTitle: string) => {
     try {
-      const response = await fetch(`/api/nodes/${itemId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: newTitle }),
-      });
+      // 根据 isPublic 判断使用哪个 API
+      // 先从 selectedItem 判断，如果不存在则从 tocItems/userItems 中查找
+      let isPublic: boolean;
+      let targetItem: TocItem | null = null;
+      
+      if (selectedItem && selectedItem.id === itemId) {
+        targetItem = selectedItem;
+        isPublic = selectedItem.isPublic === true;
+      } else {
+        // 从 tocItems 中查找（公共文档）
+        targetItem = findNode(tocItems, itemId);
+        if (targetItem) {
+          isPublic = true;
+        } else {
+          // 从 userItems 中查找（私有文档）
+          targetItem = findNode(userItems, itemId);
+          isPublic = false;
+        }
+      }
+      
+      if (!targetItem) {
+        console.error('Item not found:', itemId);
+        alert('找不到要更新的项目');
+        return;
+      }
+      
+      let response: Response;
+      let actualId: number;
+      
+      if (isPublic) {
+        // 公共文档：使用 /api/nodes/${nodeId}，传递 title
+        actualId = itemId;
+        response = await fetch(`/api/nodes/${actualId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: newTitle }),
+        });
+      } else {
+        // 私有文档：使用 /api/nodes-user/${nodeId}，传递 name
+        // 对于私有文档，需要使用 nodeId（nodes_user.id），而不是 id（documentId）
+        actualId = targetItem.nodeId || itemId;
+        response = await fetch(`/api/nodes-user/${actualId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: newTitle }),
+        });
+      }
 
       const result = await response.json();
       if (result.success) {
-        // 重新加载节点树以获取最新数据（轻量级，不包含内容）
-        const treeResponse = await fetch('/api/nodes?tree=true&includeContent=false');
-        const treeResult = await treeResponse.json();
-        if (treeResult.success) {
-          const updatedTree = updateTreeStructure(treeResult.data, itemId, selectedItem);
-          setTocItems(updatedTree);
+        // 根据文档类型重新加载对应的树
+        if (isPublic) {
+          // 公共文档：重新加载公共节点树
+          const treeResponse = await fetch('/api/nodes?tree=true&includeContent=false');
+          const treeResult = await treeResponse.json();
+          if (treeResult.success) {
+            const convertedData = convertPublicToTocItems(treeResult.data);
+            // 使用 preserveContent 保留现有内容
+            const updatedTree = preserveContent(tocItems, convertedData);
+            setTocItems(updatedTree);
 
-          // 同步更新 selectedItem（保留内容）
-          const updatedNode = findNode(updatedTree, itemId);
-          if (updatedNode && selectedItem && selectedItem.id === itemId) {
-            setSelectedItem(updatedNode);
+            // 同步更新 selectedItem（保留内容）
+            const updatedNode = findNode(updatedTree, itemId);
+            if (updatedNode && selectedItem && selectedItem.id === itemId) {
+              setSelectedItem(updatedNode);
+            }
+          }
+        } else {
+          // 私有文档：重新加载私有节点树
+          const nodesUserResponse = await fetch('/api/nodes-user?tree=true&includeContent=false');
+          const nodesUserResult = await nodesUserResponse.json();
+          if (nodesUserResult.success) {
+            const convertToTocItems = (items: any[]): TocItem[] => {
+              return items.map(item => ({
+                id: item.documentId || item.id,
+                title: item.name || item.title,
+                level: item.level,
+                documentId: item.documentId,
+                nodeId: item.id,
+                isPublic: false,
+                children: item.children ? convertToTocItems(item.children) : undefined,
+              }));
+            };
+            const convertedData = convertToTocItems(nodesUserResult.data || []);
+            // 使用 preserveContent 保留现有内容
+            const updatedTree = preserveContent(userItems, convertedData);
+            setUserItems(updatedTree);
+
+            // 同步更新 selectedItem（保留内容）
+            const updatedNode = findNode(updatedTree, itemId);
+            if (updatedNode && selectedItem && selectedItem.id === itemId) {
+              setSelectedItem(updatedNode);
+            }
           }
         }
       } else {
@@ -176,8 +250,9 @@ export function useDocumentOperations({
       }
     } catch (error) {
       console.error('Error updating title:', error);
+      alert('更新标题失败，请稍后重试');
     }
-  }, [selectedItem, setTocItems, setSelectedItem]);
+  }, [tocItems, userItems, selectedItem, setTocItems, setUserItems, setSelectedItem]);
 
   // 开始编辑标题
   const startEditingTitle = useCallback((item: TocItem) => {
@@ -255,6 +330,107 @@ export function useDocumentOperations({
     }
   }, [tocItems, userItems, selectedItem, saveCurrentContent, setTocItems, setUserItems, setSelectedItem]);
 
+  // 移动项目（拖拽）
+  const moveItem = useCallback(async (itemToMove: TocItem, targetParentId: number | null) => {
+    await saveCurrentContent();
+
+    try {
+      const isPublic = itemToMove.isPublic === true;
+
+      if (isPublic) {
+        // 公共文档：使用 /api/nodes/${nodeId}
+        const nodeId = itemToMove.id;
+        if (!nodeId) {
+          console.error('无法移动：缺少 nodeId');
+          return;
+        }
+
+        const response = await fetch(`/api/nodes/${nodeId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ parentId: targetParentId }),
+        });
+
+        const result = await response.json();
+        if (!result.success) {
+          console.error('Failed to move item:', result.error);
+          alert(result.error || '移动失败');
+          return;
+        }
+
+        // 重新加载公共节点树
+        const treeResponse = await fetch('/api/nodes?tree=true&includeContent=false');
+        const treeResult = await treeResponse.json();
+        if (treeResult.success) {
+          const convertedData = convertPublicToTocItems(treeResult.data);
+          // 使用 preserveContent 保留现有内容
+          const updatedTree = preserveContent(tocItems, convertedData);
+          setTocItems(updatedTree);
+
+          // 如果移动的是当前选中的文档，更新 selectedItem
+          if (selectedItem && selectedItem.id === itemToMove.id) {
+            const updatedNode = findNode(updatedTree, itemToMove.id);
+            if (updatedNode) {
+              setSelectedItem(updatedNode);
+            }
+          }
+        }
+      } else {
+        // 私有文档：使用 /api/nodes-user/${nodeId}
+        const nodeId = itemToMove.nodeId || itemToMove.id;
+        if (!nodeId) {
+          console.error('无法移动：缺少 nodeId');
+          return;
+        }
+
+        const response = await fetch(`/api/nodes-user/${nodeId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ parentId: targetParentId }),
+        });
+
+        const result = await response.json();
+        if (!result.success) {
+          console.error('Failed to move item:', result.error);
+          alert(result.error || '移动失败');
+          return;
+        }
+
+        // 重新加载私有节点树
+        const nodesUserResponse = await fetch('/api/nodes-user?tree=true&includeContent=false');
+        const nodesUserResult = await nodesUserResponse.json();
+        if (nodesUserResult.success) {
+          const convertToTocItems = (items: any[]): TocItem[] => {
+            return items.map(item => ({
+              id: item.documentId || item.id,
+              title: item.name || item.title,
+              level: item.level,
+              documentId: item.documentId,
+              nodeId: item.id,
+              isPublic: false,
+              children: item.children ? convertToTocItems(item.children) : undefined,
+            }));
+          };
+          const convertedData = convertToTocItems(nodesUserResult.data || []);
+          // 使用 preserveContent 保留现有内容
+          const updatedTree = preserveContent(userItems, convertedData);
+          setUserItems(updatedTree);
+
+          // 如果移动的是当前选中的文档，更新 selectedItem
+          if (selectedItem && selectedItem.id === itemToMove.id) {
+            const updatedNode = findNode(updatedTree, itemToMove.id);
+            if (updatedNode) {
+              setSelectedItem(updatedNode);
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Error moving item:', error);
+      alert('移动失败，请稍后重试');
+    }
+  }, [tocItems, userItems, selectedItem, saveCurrentContent, setTocItems, setUserItems, setSelectedItem]);
+
   return {
     isCreating,
     editingItemId,
@@ -266,6 +442,7 @@ export function useDocumentOperations({
     finishEditingTitle,
     cancelEditingTitle,
     deleteItem,
+    moveItem,
   };
 }
 

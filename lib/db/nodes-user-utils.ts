@@ -257,7 +257,7 @@ export async function createFolder(
 /**
  * 删除目录（级联删除子目录和文档）
  * @param folderId 目录ID
- * @param userId 用户ID（用于权限检查）
+ * @param userId 用户ID（保留参数以保持接口一致性，但不进行权限检查）
  */
 export async function deleteFolder(folderId: number, userId: number) {
   // 使用事务确保 nodes_user 和 documents_private 的删除是原子性的
@@ -272,7 +272,7 @@ export async function deleteFolder(folderId: number, userId: number) {
       throw new Error('目录不存在');
     }
 
- 
+    // 私有目录不做权限管理，移除权限检查
 
     const documentId = folder[0].documentId;
 
@@ -289,7 +289,7 @@ export async function deleteFolder(folderId: number, userId: number) {
  * 重命名目录
  * @param folderId 目录ID
  * @param newName 新名称
- * @param userId 用户ID（用于权限检查）
+ * @param userId 用户ID（保留参数以保持接口一致性，但不进行权限检查）
  */
 export async function renameFolder(
   folderId: number,
@@ -305,10 +305,7 @@ export async function renameFolder(
     throw new Error('目录不存在');
   }
 
-  // 检查是否是所有者
-  if (folder[0].ownerId !== userId) {
-    throw new Error('没有权限重命名此目录');
-  }
+  // 私有目录不做权限管理，移除权限检查
 
   // 更新路径
   const oldPath = folder[0].path || '';
@@ -348,5 +345,133 @@ export async function renameFolder(
         .where(eq(nodesUser.id, child.id));
     }
   }
+}
+
+/**
+ * 移动目录到新父目录
+ * @param folderId 要移动的目录ID
+ * @param newParentId 新父目录ID（null 表示移动到根目录）
+ * @param userId 用户ID（保留参数以保持接口一致性，但不进行权限检查）
+ */
+export async function moveFolder(
+  folderId: number,
+  newParentId: number | null,
+  userId: number
+) {
+  // 使用事务确保移动操作的原子性
+  await db.transaction(async (tx) => {
+    // 1. 获取要移动的目录
+    const folder = await tx.select()
+      .from(nodesUser)
+      .where(eq(nodesUser.id, folderId))
+      .limit(1);
+
+    if (folder.length === 0) {
+      throw new Error('目录不存在');
+    }
+
+    // 私有目录不做权限管理，移除权限检查
+
+    // 2. 检查不能移动到自己的子目录中（防止循环引用）
+    if (newParentId !== null) {
+      const newParent = await tx.select()
+        .from(nodesUser)
+        .where(eq(nodesUser.id, newParentId))
+        .limit(1);
+
+      if (newParent.length === 0) {
+        throw new Error('目标父目录不存在');
+      }
+
+      // 检查新父目录是否是当前目录的子目录（通过遍历父节点链）
+      // 从新父目录开始，向上遍历父节点链，如果遇到当前目录，说明新父目录是当前目录的子目录
+      let currentParentId: number | null = newParent[0].parentId;
+      while (currentParentId !== null) {
+        if (currentParentId === folderId) {
+          // 新父目录是当前目录的子目录，禁止移动
+          throw new Error('不能将目录移动到自己的子目录中');
+        }
+        // 继续向上查找
+        const parentFolder = await tx.select()
+          .from(nodesUser)
+          .where(eq(nodesUser.id, currentParentId))
+          .limit(1);
+        if (parentFolder.length === 0) {
+          break; // 如果找不到父目录，停止遍历
+        }
+        currentParentId = parentFolder[0].parentId;
+      }
+    }
+
+    // 3. 计算新的层级和路径
+    let newLevel = 1;
+    let newPath = folder[0].name;
+    let newPathSegments: string[] = [folder[0].name];
+
+    if (newParentId !== null) {
+      const newParent = await tx.select()
+        .from(nodesUser)
+        .where(eq(nodesUser.id, newParentId))
+        .limit(1);
+
+      if (newParent.length > 0) {
+        newLevel = newParent[0].level + 1;
+        const parentPath = newParent[0].path || '';
+        newPath = parentPath ? `${parentPath}/${folder[0].name}` : folder[0].name;
+        newPathSegments = [...(newParent[0].pathSegments as string[] || []), folder[0].name];
+      }
+    } else {
+      // 移动到根目录
+      newPath = folder[0].name;
+      newPathSegments = [folder[0].name];
+    }
+
+    // 4. 更新目录的 parentId、level 和 path
+    await tx.update(nodesUser)
+      .set({
+        parentId: newParentId,
+        level: newLevel,
+        path: newPath,
+        pathSegments: newPathSegments,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(nodesUser.id, folderId));
+
+    // 5. 更新所有子目录的路径（递归更新）
+    const oldPath = folder[0].path || '';
+    if (oldPath) {
+      // 获取所有子目录
+      const childFolders = await tx.select()
+        .from(nodesUser)
+        .where(sql`${nodesUser.path} LIKE ${oldPath + '/%'}`);
+
+      // 逐个更新子目录路径
+      for (const child of childFolders) {
+        const oldChildPath = child.path || '';
+        const oldChildSegments = child.pathSegments as string[] || [];
+        
+        // 计算新的路径段：新路径段 + 旧路径段中超出旧父路径的部分
+        const oldPathSegments = folder[0].pathSegments as string[] || [];
+        const relativeSegments = oldChildSegments.slice(oldPathSegments.length);
+        const newChildSegments = [...newPathSegments, ...relativeSegments];
+        const newChildPath = newChildSegments.join('/');
+        
+        // 计算新的层级：新层级 + 相对层级差
+        const oldChildLevel = child.level;
+        const oldParentLevel = folder[0].level;
+        const levelDiff = oldChildLevel - oldParentLevel;
+        const newChildLevel = newLevel + levelDiff;
+
+        await tx.update(nodesUser)
+          .set({
+            path: newChildPath,
+            pathSegments: newChildSegments,
+            level: newChildLevel,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(nodesUser.id, child.id));
+      }
+    }
+  });
 }
 

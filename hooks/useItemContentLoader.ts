@@ -28,11 +28,22 @@ export function useItemContentLoader({
         let result: any;
 
         // 根据 isPublic 判断使用哪个 API
-        if (item.isPublic === false) {
+ 
+        const isPrivate = item.isPublic !== true; // 只要不是明确标记为 true，就认为是私有文档
+        
+        
+        
+        if (isPrivate) {
           // 私有文档：使用 /api/documents/{documentId}
           const docId = item.documentId || item.id;
+          if (!docId) {
+            console.error(`[loadItemContent] No documentId found for private document item:`, item);
+            return;
+          }
+          
           response = await fetch(`/api/documents/${docId}`);
           result = await response.json();
+          
           if (result.success && result.data) {
             const content: ContentDelta | null = result.data.content || null;
             const documentId: number = result.data.id;
@@ -84,7 +95,13 @@ export function useItemContentLoader({
             }
             return;
           } else {
-            console.error(`[loadItemContent] Failed to load content for private document ${item.documentId}:`, result.error);
+            // 改进错误信息
+            const errorMsg = result.error || 'Unknown error';
+            console.error(`[loadItemContent] Failed to load content for private document ${docId}:`, errorMsg);
+            // 如果文档不存在，可能是数据不一致，但不阻止用户继续操作
+            if (errorMsg.includes('not found') || errorMsg.includes('Document not found')) {
+              console.warn(`[loadItemContent] Document ${docId} not found, this may indicate data inconsistency`);
+            }
           }
         } else {
           // 公共文档：使用 /api/nodes/{nodeId}

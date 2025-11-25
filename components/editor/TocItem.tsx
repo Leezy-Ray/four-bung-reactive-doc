@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import type { TocItem } from '@/types/editor';
 import type { ContentDelta } from '@/types/content';
 
@@ -19,6 +19,7 @@ interface TocItemProps {
   onSetEditingTitle: (title: string) => void;
   onCreateNewDoc: (parentId: number | null, isPublic: boolean) => void;
   onDeleteItem: (item: TocItem, parentItem?: TocItem) => void;
+  onMoveItem?: (item: TocItem, targetParentId: number | null) => void;
 }
 
 /**
@@ -39,10 +40,17 @@ export function TocItemComponent({
   onSetEditingTitle,
   onCreateNewDoc,
   onDeleteItem,
+  onMoveItem,
 }: TocItemProps) {
   const hasChildren = item.children && item.children.length > 0;
   const isEditing = editingItemId === item.id;
   const isSelected = selectedItem?.id === item.id;
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  
+  // 允许私有文档和公共文档拖拽
+  const isPrivate = item.isPublic !== true;
+  const canDrag = !isEditing && onMoveItem; // 只要不是编辑状态且有移动函数，就可以拖拽
 
   const handleItemClick = async () => {
     if (isEditing) return;
@@ -73,11 +81,149 @@ export function TocItemComponent({
     onDeleteItem(item, parent);
   };
 
+  // 拖拽处理函数
+  const handleDragStart = (e: React.DragEvent) => {
+    if (!canDrag) {
+      e.preventDefault();
+      return;
+    }
+    setIsDragging(true);
+    e.dataTransfer.effectAllowed = 'move';
+    // 保存拖拽项的信息，包括 isPublic
+    e.dataTransfer.setData('text/plain', JSON.stringify({ 
+      id: item.id, 
+      nodeId: item.nodeId,
+      isPublic: item.isPublic === true,
+    }));
+    // 设置拖拽图标
+    if (e.dataTransfer.setDragImage) {
+      const dragImage = document.createElement('div');
+      dragImage.textContent = item.title;
+      dragImage.style.position = 'absolute';
+      dragImage.style.top = '-1000px';
+      document.body.appendChild(dragImage);
+      e.dataTransfer.setDragImage(dragImage, 0, 0);
+      setTimeout(() => document.body.removeChild(dragImage), 0);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setIsDragging(false);
+    setDragOver(false);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!canDrag || !onMoveItem) return;
+    e.preventDefault();
+    e.stopPropagation(); // 阻止事件冒泡
+    e.dataTransfer.dropEffect = 'move';
+    setDragOver(true);
+  };
+
+  const handleDragLeave = () => {
+    setDragOver(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation(); // 阻止事件冒泡，避免触发父元素的 drop 事件
+    setDragOver(false);
+    
+    if (!canDrag || !onMoveItem) return;
+
+    try {
+      const data = JSON.parse(e.dataTransfer.getData('text/plain'));
+      const draggedItemId = data.id;
+      const draggedIsPublic = data.isPublic === true;
+
+      // 不能拖到自己
+      if (draggedItemId === item.id) {
+        return;
+      }
+
+      // 检查类型是否匹配（公共文档只能移动到公共目录，私有文档只能移动到私有目录）
+      const targetIsPublic = item.isPublic === true;
+      if (draggedIsPublic !== targetIsPublic) {
+        alert(draggedIsPublic ? '不能将公共文档移动到私有目录' : '不能将私有文档移动到公共目录');
+        return;
+      }
+
+      // 检查目标节点是否是被拖拽节点的子节点（防止循环）
+      // 正确的检查：如果目标节点是被拖拽节点的子节点（直接或间接），则不能移动
+      // 因为这样会形成循环：draggedNode -> ... -> targetNode -> draggedNode
+      const findItem = (items: TocItem[], id: number): TocItem | null => {
+        for (const i of items) {
+          if (i.id === id) return i;
+          if (i.children) {
+            const found = findItem(i.children, id);
+            if (found) return found;
+          }
+        }
+        return null;
+      };
+      
+      const draggedItem = targetIsPublic 
+        ? findItem(tocItems, draggedItemId)
+        : findItem(userItems, draggedItemId);
+      
+      if (!draggedItem) {
+        console.error('Could not find dragged item:', draggedItemId);
+        return;
+      }
+      
+      // 检查目标节点是否是被拖拽节点的子节点（通过遍历被拖拽节点的子节点）
+      const isTargetDescendantOfDragged = (dragged: TocItem, targetId: number): boolean => {
+        if (dragged.id === targetId) return true;
+        if (dragged.children) {
+          return dragged.children.some(child => isTargetDescendantOfDragged(child, targetId));
+        }
+        return false;
+      };
+      
+      // 如果目标节点是被拖拽节点的子节点，则不能移动（会形成循环）
+      if (isTargetDescendantOfDragged(draggedItem, item.id)) {
+        alert('不能将目录移动到自己的子目录中');
+        return;
+      }
+
+      // 执行移动：移动到当前目录下
+      // 根据目标项的类型确定 parentId
+      let targetParentId: number | null;
+      if (targetIsPublic) {
+        // 公共文档：使用 item.id（nodes.id）
+        targetParentId = item.id;
+      } else {
+        // 私有文档：使用 item.nodeId（nodes_user.id）
+        targetParentId = item.nodeId || item.id;
+      }
+
+      if (draggedItem && onMoveItem) {
+        onMoveItem(draggedItem, targetParentId);
+      } else {
+        console.error('Could not find dragged item:', draggedItemId);
+      }
+    } catch (error) {
+      console.error('Error handling drop:', error);
+    }
+  };
+
   return (
     <div className="ml-4">
       <div
-        className={`group flex items-center justify-between px-2 py-1 rounded hover:bg-gray-100 cursor-pointer ${
+        draggable={!!canDrag}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={`group flex items-center justify-between px-2 py-1 rounded hover:bg-gray-100 cursor-pointer transition-all ${
           isSelected ? 'bg-blue-100' : ''
+        } ${
+          isDragging ? 'opacity-50 scale-95' : ''
+        } ${
+          dragOver ? 'bg-blue-200 border-2 border-blue-400 border-dashed' : ''
+        } ${
+          canDrag ? 'cursor-move' : ''
         }`}
         onClick={handleItemClick}
       >
@@ -188,6 +334,7 @@ export function TocItemComponent({
               onSetEditingTitle={onSetEditingTitle}
               onCreateNewDoc={onCreateNewDoc}
               onDeleteItem={onDeleteItem}
+              onMoveItem={onMoveItem}
             />
           ))}
         </div>

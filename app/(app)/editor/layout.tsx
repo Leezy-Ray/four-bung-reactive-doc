@@ -52,7 +52,7 @@ export default function EditorLayout({
     autoSaveEnabled,
   });
 
-  // 文档操作（创建、更新、删除）
+  // 文档操作（创建、更新、删除、移动）
   const {
     editingItemId,
     editingTitle,
@@ -62,6 +62,7 @@ export default function EditorLayout({
     finishEditingTitle,
     cancelEditingTitle,
     deleteItem: handleDeleteItem,
+    moveItem: handleMoveItem,
   } = useDocumentOperations({
     tocItems,
     userItems,
@@ -263,6 +264,7 @@ export default function EditorLayout({
                 onItemClick={handleItemClick}
                 onStartEditing={startEditingTitle}
                 onFinishEditing={finishEditingTitle}
+                onMoveItem={handleMoveItem}
                 onCancelEditing={cancelEditingTitle}
                 onSetEditingTitle={setEditingTitle}
                 onDeleteItem={openDeleteConfirm}

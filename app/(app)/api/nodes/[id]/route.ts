@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/app/(auth)/auth';
 import { getNodeById, updateNode, deleteNode } from '@/lib/db/queries';
-import { updateNodePath } from '@/lib/db/node-utils';
+import { updateNodePath, moveNode } from '@/lib/db/node-utils';
 import { canViewDocument, canEditDocument } from '@/lib/auth/permissions';
 import type { ContentDelta } from '@/types/content';
 
@@ -91,39 +91,49 @@ export async function PUT(
       );
     }
 
-    // 检查编辑权限（更新节点或文档内容需要编辑权限）
-    if (node.documentId && !(await canEditDocument(node.documentId))) {
-      return NextResponse.json(
-        { success: false, error: 'Forbidden: No permission to edit this document' },
-        { status: 403 }
-      );
-    }
-    
-    // 更新节点标题
-    if (title !== undefined && title !== node.title) {
-      await updateNode(nodeId, { title });
-      // 标题改变后需要更新路径
-      await updateNodePath(nodeId);
-    }
-    
-    // 更新文档内容（如果节点有关联的文档）
-    if (content !== undefined) {
-      if (node.documentId) {
-        // 如果已有文档，更新内容
-        // 注意：content 可能是 null（表示空文档），这是合法的
-        const { updateDocument } = await import('@/lib/db/queries');
-        const { emptyDelta } = await import('@/types/content');
-        // 如果 content 是 null，使用 emptyDelta；否则使用提供的 content
-        const documentContent: ContentDelta = content || emptyDelta;
-        await updateDocument(node.documentId, { content: documentContent }, true); // isPublic = true (nodes 表关联公共文档)
-      } else {
-        // 如果之前没有文档，现在提供了内容，创建新文档并关联
-        const { createDocument } = await import('@/lib/db/queries');
-        const { emptyDelta } = await import('@/types/content');
-        // 如果 content 是 null 或 undefined，使用 emptyDelta
-        const documentContent: ContentDelta = content || emptyDelta;
-        const document = await createDocument({ content: documentContent }, true); // isPublic = true (nodes 表关联公共文档)
-        await updateNode(nodeId, { documentId: document[0].id });
+    const userId = session.user.id as number;
+
+    // 如果提供了 parentId，执行移动操作
+    if (parentId !== undefined) {
+      // 移动节点（内部会检查源节点和目标节点的编辑权限）
+      await moveNode(nodeId, parentId === null ? null : parseInt(parentId), userId);
+    } else {
+      // 否则执行其他更新操作
+      
+      // 检查编辑权限（更新节点或文档内容需要编辑权限）
+      if (node.documentId && !(await canEditDocument(node.documentId))) {
+        return NextResponse.json(
+          { success: false, error: 'Forbidden: No permission to edit this document' },
+          { status: 403 }
+        );
+      }
+      
+      // 更新节点标题
+      if (title !== undefined && title !== node.title) {
+        await updateNode(nodeId, { title });
+        // 标题改变后需要更新路径
+        await updateNodePath(nodeId);
+      }
+      
+      // 更新文档内容（如果节点有关联的文档）
+      if (content !== undefined) {
+        if (node.documentId) {
+          // 如果已有文档，更新内容
+          // 注意：content 可能是 null（表示空文档），这是合法的
+          const { updateDocument } = await import('@/lib/db/queries');
+          const { emptyDelta } = await import('@/types/content');
+          // 如果 content 是 null，使用 emptyDelta；否则使用提供的 content
+          const documentContent: ContentDelta = content || emptyDelta;
+          await updateDocument(node.documentId, { content: documentContent }, true); // isPublic = true (nodes 表关联公共文档)
+        } else {
+          // 如果之前没有文档，现在提供了内容，创建新文档并关联
+          const { createDocument } = await import('@/lib/db/queries');
+          const { emptyDelta } = await import('@/types/content');
+          // 如果 content 是 null 或 undefined，使用 emptyDelta
+          const documentContent: ContentDelta = content || emptyDelta;
+          const document = await createDocument({ content: documentContent }, true); // isPublic = true (nodes 表关联公共文档)
+          await updateNode(nodeId, { documentId: document[0].id });
+        }
       }
     }
     

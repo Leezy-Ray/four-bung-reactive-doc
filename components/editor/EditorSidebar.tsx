@@ -18,6 +18,7 @@ interface EditorSidebarProps {
   onCancelEditing: () => void;
   onSetEditingTitle: (title: string) => void;
   onDeleteItem: (item: TocItem, parentItem?: TocItem) => void;
+  onMoveItem?: (item: TocItem, targetParentId: number | null) => void;
 }
 
 /**
@@ -37,6 +38,7 @@ export function EditorSidebar({
   onCancelEditing,
   onSetEditingTitle,
   onDeleteItem,
+  onMoveItem,
 }: EditorSidebarProps) {
   if (!isOpen) return null;
 
@@ -78,7 +80,52 @@ export function EditorSidebar({
           <nav>
             {/* 公共目录内容（使用 nodes 表） */}
             {tocItems.length > 0 && (
-              <div>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation(); // 阻止事件冒泡
+                  e.dataTransfer.dropEffect = 'move';
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation(); // 阻止事件冒泡
+                  if (!onMoveItem) return;
+                  
+                  try {
+                    const data = JSON.parse(e.dataTransfer.getData('text/plain'));
+                    const draggedItemId = data.id;
+                    const draggedIsPublic = data.isPublic === true;
+                    
+                    // 公共目录区域只能接受公共文档
+                    if (!draggedIsPublic) {
+                      alert('不能将私有文档移动到公共目录');
+                      return;
+                    }
+                    
+                    // 在 tocItems 中查找被拖拽的项（公共文档）
+                    const findItem = (items: TocItem[], id: number): TocItem | null => {
+                      for (const i of items) {
+                        if (i.id === id) return i;
+                        if (i.children) {
+                          const found = findItem(i.children, id);
+                          if (found) return found;
+                        }
+                      }
+                      return null;
+                    };
+                    
+                    const draggedItem = findItem(tocItems, draggedItemId);
+                    if (draggedItem && onMoveItem) {
+                      // 移动到根目录：使用根节点的 id
+                      const rootNodeId = tocItems[0]?.id;
+                      onMoveItem(draggedItem, rootNodeId || null);
+                    }
+                  } catch (error) {
+                    console.error('Error handling drop to root:', error);
+                  }
+                }}
+                className="min-h-[100px] p-2 rounded border-2 border-dashed border-transparent hover:border-blue-300 transition-colors"
+              >
                 {/* 不显示根节点本身，只显示根节点的子节点 */}
                 {tocItems[0].children &&
                   tocItems[0].children.map(item => (
@@ -98,6 +145,7 @@ export function EditorSidebar({
                       onSetEditingTitle={onSetEditingTitle}
                       onCreateNewDoc={onCreateNewDoc}
                       onDeleteItem={onDeleteItem}
+                      onMoveItem={onMoveItem}
                     />
                   ))}
               </div>
@@ -137,7 +185,45 @@ export function EditorSidebar({
           <nav>
             {/* 私有目录内容（使用 nodes_user 表，格式和 nodes 表一样） */}
             {userItems.length > 0 && (
-              <div>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation(); // 阻止事件冒泡
+                  e.dataTransfer.dropEffect = 'move';
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation(); // 阻止事件冒泡
+                  if (!onMoveItem) return;
+                  
+                  try {
+                    const data = JSON.parse(e.dataTransfer.getData('text/plain'));
+                    const draggedItemId = data.id;
+                    
+                    // 在 userItems 中查找被拖拽的项
+                    const findItem = (items: TocItem[], id: number): TocItem | null => {
+                      for (const i of items) {
+                        if (i.id === id) return i;
+                        if (i.children) {
+                          const found = findItem(i.children, id);
+                          if (found) return found;
+                        }
+                      }
+                      return null;
+                    };
+                    
+                    const draggedItem = findItem(userItems, draggedItemId);
+                    if (draggedItem && onMoveItem) {
+                      // 移动到根目录：使用根节点的 nodeId
+                      const rootNodeId = userItems[0]?.nodeId || userItems[0]?.id;
+                      onMoveItem(draggedItem, rootNodeId || null);
+                    }
+                  } catch (error) {
+                    console.error('Error handling drop to root:', error);
+                  }
+                }}
+                className="min-h-[100px] p-2 rounded border-2 border-dashed border-transparent hover:border-blue-300 transition-colors"
+              >
                 {/* 不显示根节点本身，只显示根节点的子节点 */}
                 {userItems[0].children &&
                   userItems[0].children.map(item => (
@@ -157,6 +243,7 @@ export function EditorSidebar({
                       onSetEditingTitle={onSetEditingTitle}
                       onCreateNewDoc={onCreateNewDoc}
                       onDeleteItem={onDeleteItem}
+                      onMoveItem={onMoveItem}
                     />
                   ))}
               </div>

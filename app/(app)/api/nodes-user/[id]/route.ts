@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm';
 import {
   renameFolder,
   deleteFolder,
+  moveFolder,
 } from '@/lib/db/nodes-user-utils';
 
 // GET - 获取单个目录及其文档
@@ -44,14 +45,7 @@ export async function GET(
       );
     }
 
-    // 检查是否是所有者（nodes_user 表只有所有者可以访问）
-    const userId = session.user.id as number;
-    if (folder[0].ownerId !== userId) {
-      return NextResponse.json(
-        { success: false, error: '没有权限访问此目录' },
-        { status: 403 }
-      );
-    }
+    // 私有目录不做权限管理，移除权限检查
 
     return NextResponse.json({
       success: true,
@@ -66,7 +60,7 @@ export async function GET(
   }
 }
 
-// PUT - 更新目录（重命名）
+// PUT - 更新目录（重命名或移动）
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> | { id: string } }
@@ -91,19 +85,23 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const { name } = body;
-
-    if (!name || !name.trim()) {
-      return NextResponse.json(
-        { success: false, error: '目录名称不能为空' },
-        { status: 400 }
-      );
-    }
+    const { name, parentId } = body;
 
     const userId = session.user.id as number;
 
-    // 重命名目录（会检查权限）
-    await renameFolder(folderId, name.trim(), userId);
+    // 如果提供了 parentId，执行移动操作
+    if (parentId !== undefined) {
+      // 移动目录
+      await moveFolder(folderId, parentId === null ? null : parseInt(parentId), userId);
+    } else if (name && name.trim()) {
+      // 否则执行重命名操作
+      await renameFolder(folderId, name.trim(), userId);
+    } else {
+      return NextResponse.json(
+        { success: false, error: '必须提供 name 或 parentId' },
+        { status: 400 }
+      );
+    }
 
     // 重新获取目录
     const updatedFolder = await db.select()
