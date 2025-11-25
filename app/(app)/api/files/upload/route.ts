@@ -75,7 +75,7 @@ export async function POST(request: NextRequest) {
     // 创建上传目录
     const uploadDir = join(process.cwd(), 'public', 'uploads');
     if (!existsSync(uploadDir)) {
-      await mkdir(uploadDir, { recursive: true });
+      await mkdir(uploadDir, { recursive: true, mode: 0o775 });
     }
 
     // 生成唯一文件名（时间戳 + 原始文件名）
