@@ -1,8 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import type { TocItem } from '@/types/editor';
 import { TocItemComponent } from './TocItem';
+import { DragProvider, useDrag } from './DragContext';
 
 interface EditorSidebarProps {
   isOpen: boolean;
@@ -18,7 +19,7 @@ interface EditorSidebarProps {
   onCancelEditing: () => void;
   onSetEditingTitle: (title: string) => void;
   onDeleteItem: (item: TocItem, parentItem?: TocItem) => void;
-  onMoveItem?: (item: TocItem, targetParentId: number | null) => void;
+  onMoveItem?: (item: TocItem, targetParentId: number | null, targetIndex?: number) => void;
 }
 
 /**
@@ -43,13 +44,14 @@ export function EditorSidebar({
   if (!isOpen) return null;
 
   return (
-    <div className="h-full w-full bg-white border-r border-gray-200 flex flex-col overflow-hidden">
+    <DragProvider>
+      <div className="h-full w-full bg-white border-r border-gray-200 flex flex-col overflow-x-hidden">
       <div className="p-4 border-b border-gray-200 flex-shrink-0">
         <h2 className="text-lg font-semibold mb-2">目录</h2>
       </div>
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex-1 overflow-y-auto pl-4 pr-2 pt-4 pb-4 min-w-0">
         {/* 公共目录部分 */}
-        <div className="mb-4">
+        <div className="mb-4 min-w-0">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-medium">- 公共目录</span>
             <button
@@ -77,7 +79,7 @@ export function EditorSidebar({
             </button>
           </div>
 
-          <nav>
+          <nav className="min-w-0">
             {/* 公共目录内容（使用 nodes 表） */}
             {tocItems.length > 0 && (
               <div
@@ -124,7 +126,7 @@ export function EditorSidebar({
                     console.error('Error handling drop to root:', error);
                   }
                 }}
-                className="min-h-[100px] p-2 rounded border-2 border-dashed border-transparent hover:border-blue-300 transition-colors"
+                className="min-h-[100px] p-2 rounded border-2 border-dashed border-transparent hover:border-blue-300 transition-colors min-w-0"
               >
                 {/* 不显示根节点本身，只显示根节点的子节点 */}
                 {tocItems[0].children &&
@@ -154,7 +156,7 @@ export function EditorSidebar({
         </div>
 
         {/* 私有目录部分 */}
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-medium">- 私有目录</span>
             <button
@@ -182,7 +184,7 @@ export function EditorSidebar({
             </button>
           </div>
 
-          <nav>
+          <nav className="min-w-0">
             {/* 私有目录内容（使用 nodes_user 表，格式和 nodes 表一样） */}
             {userItems.length > 0 && (
               <div
@@ -222,7 +224,7 @@ export function EditorSidebar({
                     console.error('Error handling drop to root:', error);
                   }
                 }}
-                className="min-h-[100px] p-2 rounded border-2 border-dashed border-transparent hover:border-blue-300 transition-colors"
+                className="min-h-[100px] p-2 rounded border-2 border-dashed border-transparent hover:border-blue-300 transition-colors min-w-0"
               >
                 {/* 不显示根节点本身，只显示根节点的子节点 */}
                 {userItems[0].children &&
@@ -251,6 +253,42 @@ export function EditorSidebar({
           </nav>
         </div>
       </div>
+      <DragPreview />
+    </div>
+    </DragProvider>
+  );
+}
+
+// 拖拽预览组件（跟随鼠标）
+function DragPreview() {
+  const { dragState } = useDrag();
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+
+  useEffect(() => {
+    if (!dragState.isDragging) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      setPosition({ x: e.clientX, y: e.clientY });
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+    };
+  }, [dragState.isDragging]);
+
+  if (!dragState.isDragging || !dragState.draggedItem) return null;
+
+  return (
+    <div
+      className="fixed pointer-events-none z-50 bg-white border border-gray-300 rounded shadow-lg px-3 py-2"
+      style={{
+        left: `${position.x + 10}px`,
+        top: `${position.y + 10}px`,
+        transform: 'translate(0, 0)',
+      }}
+    >
+      <span className="text-sm">{dragState.draggedItem.title}</span>
     </div>
   );
 }

@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import type { TocItem } from '@/types/editor';
 import type { ContentDelta } from '@/types/content';
+import { useDrag } from './DragContext';
 
 interface TocItemProps {
   item: TocItem;
@@ -19,7 +20,7 @@ interface TocItemProps {
   onSetEditingTitle: (title: string) => void;
   onCreateNewDoc: (parentId: number | null, isPublic: boolean) => void;
   onDeleteItem: (item: TocItem, parentItem?: TocItem) => void;
-  onMoveItem?: (item: TocItem, targetParentId: number | null) => void;
+  onMoveItem?: (item: TocItem, targetParentId: number | null, targetIndex?: number) => void;
 }
 
 /**
@@ -45,12 +46,29 @@ export function TocItemComponent({
   const hasChildren = item.children && item.children.length > 0;
   const isEditing = editingItemId === item.id;
   const isSelected = selectedItem?.id === item.id;
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
+  const itemRef = useRef<HTMLDivElement>(null);
+  const { dragState, startDrag, setTargetItem, endDrag, updateDragPosition } = useDrag();
+  const dragStateRef = useRef(dragState);
+  const dragOffsetRef = useRef<{ x: number; y: number } | null>(null);
+  const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const isDraggingRef = useRef(false);
+  
+  // 保持 dragStateRef 与 dragState 同步
+  useEffect(() => {
+    dragStateRef.current = dragState;
+  }, [dragState]);
   
   // 允许私有文档和公共文档拖拽
   const isPrivate = item.isPublic !== true;
-  const canDrag = !isEditing && onMoveItem; // 只要不是编辑状态且有移动函数，就可以拖拽
+  const canDrag = !isEditing && !!onMoveItem;
+  
+  // 检查是否是当前拖拽的目标
+  const isDragTarget = dragState.targetItem?.id === item.id;
+  const insertPosition = isDragTarget ? dragState.insertPosition : null;
+  const isBeingDragged = dragState.draggedItem?.id === item.id;
+  
+  // 使用 dragState 中的 dragPosition
+  const dragPosition = isBeingDragged ? dragState.dragPosition : null;
 
   const handleItemClick = async () => {
     if (isEditing) return;
@@ -59,8 +77,6 @@ export function TocItemComponent({
 
   const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
-    // 查找父项（用于删除文档时定位）
-    // 根据文档类型在对应的树中查找
     const findParent = (items: TocItem[], targetId: number): TocItem | undefined => {
       for (const i of items) {
         if (i.children) {
@@ -74,157 +90,420 @@ export function TocItemComponent({
       return undefined;
     };
 
-    // 根据 isPublic 判断在哪个树中查找父项
     const isPublic = item.isPublic === true;
     const searchTree = isPublic ? tocItems : userItems;
     const parent = findParent(searchTree, item.id);
     onDeleteItem(item, parent);
   };
 
-  // 拖拽处理函数
-  const handleDragStart = (e: React.DragEvent) => {
-    if (!canDrag) {
-      e.preventDefault();
+  // mousedown 处理
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (!canDrag || e.button !== 0) {
+      return; // 只处理左键
+    }
+    
+    // 记录鼠标按下位置，用于区分点击和拖拽
+    mouseDownPosRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+    };
+    isDraggingRef.current = false;
+    
+    const rect = itemRef.current?.getBoundingClientRect();
+    if (!rect) {
+      console.error('[TocItem] No rect found');
       return;
     }
-    setIsDragging(true);
-    e.dataTransfer.effectAllowed = 'move';
-    // 保存拖拽项的信息，包括 isPublic
-    e.dataTransfer.setData('text/plain', JSON.stringify({ 
-      id: item.id, 
-      nodeId: item.nodeId,
-      isPublic: item.isPublic === true,
-    }));
-    // 设置拖拽图标
-    if (e.dataTransfer.setDragImage) {
-      const dragImage = document.createElement('div');
-      dragImage.textContent = item.title;
-      dragImage.style.position = 'absolute';
-      dragImage.style.top = '-1000px';
-      document.body.appendChild(dragImage);
-      e.dataTransfer.setDragImage(dragImage, 0, 0);
-      setTimeout(() => document.body.removeChild(dragImage), 0);
-    }
-  };
-
-  const handleDragEnd = () => {
-    setIsDragging(false);
-    setDragOver(false);
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    if (!canDrag || !onMoveItem) return;
-    e.preventDefault();
-    e.stopPropagation(); // 阻止事件冒泡
-    e.dataTransfer.dropEffect = 'move';
-    setDragOver(true);
-  };
-
-  const handleDragLeave = () => {
-    setDragOver(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation(); // 阻止事件冒泡，避免触发父元素的 drop 事件
-    setDragOver(false);
     
-    if (!canDrag || !onMoveItem) return;
-
-    try {
-      const data = JSON.parse(e.dataTransfer.getData('text/plain'));
-      const draggedItemId = data.id;
-      const draggedIsPublic = data.isPublic === true;
-
-      // 不能拖到自己
-      if (draggedItemId === item.id) {
+    const offset = {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+    };
+    
+    dragOffsetRef.current = offset;
+    
+    // 添加全局 mousemove 和 mouseup 监听
+    const handleMouseMove = (e: MouseEvent) => {
+      // 检查是否移动了足够距离（5px）才开始拖拽
+      if (mouseDownPosRef.current && !isDraggingRef.current) {
+        const distance = Math.sqrt(
+          Math.pow(e.clientX - mouseDownPosRef.current.x, 2) +
+          Math.pow(e.clientY - mouseDownPosRef.current.y, 2)
+        );
+        
+        if (distance < 5) {
+          // 移动距离太小，不开始拖拽
+          return;
+        }
+        
+        // 移动距离足够，开始拖拽
+        isDraggingRef.current = true;
+        e.preventDefault();
+        
+        startDrag(item, offset);
+        
+        // 立即设置初始位置，让元素脱离文档流
+        const initialX = e.clientX - offset.x;
+        const initialY = e.clientY - offset.y;
+        updateDragPosition(initialX, initialY);
+      }
+      
+      // 如果已经开始拖拽，继续处理拖拽逻辑
+      if (!isDraggingRef.current) {
         return;
       }
+      // 使用 ref 访问最新的状态
+      const currentDragState = dragStateRef.current;
 
-      // 检查类型是否匹配（公共文档只能移动到公共目录，私有文档只能移动到私有目录）
-      const targetIsPublic = item.isPublic === true;
-      if (draggedIsPublic !== targetIsPublic) {
-        alert(draggedIsPublic ? '不能将公共文档移动到私有目录' : '不能将私有文档移动到公共目录');
+      
+
+      // 更新拖拽位置（用于固定定位，让元素跟随鼠标）
+      if (dragOffsetRef.current && currentDragState.draggedItem?.id === item.id) {
+        const fixedX = e.clientX - dragOffsetRef.current.x;
+        const fixedY = e.clientY - dragOffsetRef.current.y;
+        updateDragPosition(fixedX, fixedY);
+      }
+      
+      // 查找鼠标下的元素
+      const elementBelow = document.elementFromPoint(e.clientX, e.clientY);
+      if (!elementBelow) {
+
+        setTargetItem(null, null);
         return;
       }
-
-      // 检查目标节点是否是被拖拽节点的子节点（防止循环）
-      // 正确的检查：如果目标节点是被拖拽节点的子节点（直接或间接），则不能移动
-      // 因为这样会形成循环：draggedNode -> ... -> targetNode -> draggedNode
-      const findItem = (items: TocItem[], id: number): TocItem | null => {
-        for (const i of items) {
-          if (i.id === id) return i;
-          if (i.children) {
-            const found = findItem(i.children, id);
-            if (found) return found;
+      
+      // 向上查找最近的 TocItem 元素
+      let tocItemElement: HTMLElement | null = null;
+      let tocItemId: number | null = null;
+      let current: HTMLElement | null = elementBelow as HTMLElement;
+      
+      // 首先尝试从当前元素获取
+      if (current && current.dataset && current.dataset.tocItemId) {
+        tocItemId = parseInt(current.dataset.tocItemId);
+        tocItemElement = current;
+      } else {
+        // 向上查找
+        while (current) {
+          if (current.dataset.tocItemId) {
+            tocItemId = parseInt(current.dataset.tocItemId);
+            tocItemElement = current;
+            break;
+          }
+          current = current.parentElement;
+        }
+      }
+      
+      // 如果还是找不到，尝试查找附近的元素（可能是插入指示器区域）
+      if (!tocItemElement) {
+        // 查找所有带有 data-toc-item-id 的元素，找到距离鼠标最近的一个
+        const allTocItems = document.querySelectorAll('[data-toc-item-id]');
+        let closestElement: HTMLElement | null = null;
+        let closestDistance = Infinity;
+        
+        for (let i = 0; i < allTocItems.length; i++) {
+          const htmlEl = allTocItems[i] as HTMLElement;
+          const rect = htmlEl.getBoundingClientRect();
+          const centerY = rect.top + rect.height / 2;
+          const distance = Math.abs(e.clientY - centerY);
+          
+          if (distance < closestDistance) {
+            closestDistance = distance;
+            closestElement = htmlEl;
           }
         }
-        return null;
-      };
-      
-      const draggedItem = targetIsPublic 
-        ? findItem(tocItems, draggedItemId)
-        : findItem(userItems, draggedItemId);
-      
-      if (!draggedItem) {
-        console.error('Could not find dragged item:', draggedItemId);
-        return;
-      }
-      
-      // 检查目标节点是否是被拖拽节点的子节点（通过遍历被拖拽节点的子节点）
-      const isTargetDescendantOfDragged = (dragged: TocItem, targetId: number): boolean => {
-        if (dragged.id === targetId) return true;
-        if (dragged.children) {
-          return dragged.children.some(child => isTargetDescendantOfDragged(child, targetId));
+        
+        if (closestElement !== null && closestDistance < 50) { // 50px 范围内
+          const itemId = closestElement.getAttribute('data-toc-item-id');
+          if (itemId) {
+            tocItemId = parseInt(itemId);
+            tocItemElement = closestElement;
+          }
         }
-        return false;
-      };
+      }
       
-      // 如果目标节点是被拖拽节点的子节点，则不能移动（会形成循环）
-      if (isTargetDescendantOfDragged(draggedItem, item.id)) {
-        alert('不能将目录移动到自己的子目录中');
+      if (tocItemElement && tocItemId) {
+        const targetItem = findItemInTree(tocItemId);
+        
+        if (targetItem && targetItem.id !== currentDragState.draggedItem?.id) {
+          // 计算插入位置
+          const rect = tocItemElement.getBoundingClientRect();
+          const mouseY = e.clientY;
+          const itemTop = rect.top;
+          const itemHeight = rect.height;
+          const itemThird = itemHeight / 3;
+          const topThird = itemTop + itemThird;
+          const bottomThird = itemTop + itemThird * 2;
+          
+          let position: 'before' | 'inside' | 'after' = 'inside';
+          if (mouseY < topThird) {
+            position = 'before';
+          } else if (mouseY > bottomThird) {
+            position = 'after';
+          }
+          
+          setTargetItem(targetItem, position);
+        } else {
+          setTargetItem(null, null);
+        }
+      } else {
+        setTargetItem(null, null);
+      }
+    };
+    
+    const handleMouseUp = (e: MouseEvent) => {
+      // 如果只是点击（没有拖拽），触发点击事件
+      if (!isDraggingRef.current) {
+        // 清理引用
+        mouseDownPosRef.current = null;
+        document.removeEventListener('mousemove', handleMouseMove);
+        document.removeEventListener('mouseup', handleMouseUp);
+        // 直接调用点击处理函数
+        if (!isEditing) {
+          onItemClick(item);
+        }
         return;
       }
-
-      // 执行移动：移动到当前目录下
-      // 根据目标项的类型确定 parentId
-      let targetParentId: number | null;
-      if (targetIsPublic) {
-        // 公共文档：使用 item.id（nodes.id）
-        targetParentId = item.id;
-      } else {
-        // 私有文档：使用 item.nodeId（nodes_user.id）
-        targetParentId = item.nodeId || item.id;
+      
+      // 执行放置操作 - 使用最新的状态
+      const finalDragState = dragStateRef.current;
+      
+      if (!finalDragState.draggedItem) {
+        console.warn('[TocItem] No draggedItem in finalDragState');
+        endDrag();
+        return;
       }
-
-      if (draggedItem && onMoveItem) {
-        onMoveItem(draggedItem, targetParentId);
-      } else {
-        console.error('Could not find dragged item:', draggedItemId);
+      
+      if (!finalDragState.targetItem) {
+        console.warn('[TocItem] No targetItem in finalDragState, canceling drag');
+        endDrag();
+        return;
       }
-    } catch (error) {
-      console.error('Error handling drop:', error);
+      
+      if (!finalDragState.insertPosition) {
+        console.warn('[TocItem] No insertPosition in finalDragState, canceling drag');
+        endDrag();
+        return;
+      }
+      
+      if (!onMoveItem) {
+        console.warn('[TocItem] No onMoveItem callback');
+        endDrag();
+        return;
+      }
+      
+      if (finalDragState.draggedItem && finalDragState.targetItem && finalDragState.insertPosition && onMoveItem) {
+        const draggedItem = finalDragState.draggedItem;
+        const targetItem = finalDragState.targetItem;
+        const position = finalDragState.insertPosition;
+        
+        // 检查类型是否匹配
+        const draggedIsPublic = draggedItem.isPublic === true;
+        const targetIsPublic = targetItem.isPublic === true;
+        
+        if (draggedIsPublic !== targetIsPublic) {
+          alert(draggedIsPublic ? '不能将公共文档移动到私有目录' : '不能将私有文档移动到公共目录');
+          endDrag();
+          return;
+        }
+        
+        // 检查循环引用
+        if (isDescendantOf(draggedItem, targetItem.id)) {
+          alert('不能将目录移动到自己的子目录中');
+          endDrag();
+          return;
+        }
+        
+        // 执行移动 - 使用 targetIndex 方式
+        const parent = findParentInTree(targetItem.id);
+        const targetParentId = targetIsPublic 
+          ? (parent?.id || (tocItems[0]?.id || null))
+          : (parent?.nodeId || parent?.id || (userItems[0]?.id || null));
+        
+        // 获取目标父节点下的所有兄弟节点（排除被拖动的节点）
+        const siblings = findSiblingsInTree(targetItem.id);
+        const siblingsWithoutDragged = siblings.filter(s => s.id !== draggedItem.id);
+        
+        let targetIndex: number | undefined;
+        if (position === 'before') {
+          // 插入到目标之前
+          const targetIndexInSiblings = siblingsWithoutDragged.findIndex(s => s.id === targetItem.id);
+          targetIndex = targetIndexInSiblings >= 0 ? targetIndexInSiblings : siblingsWithoutDragged.length;
+        } else if (position === 'after') {
+          // 插入到目标之后
+          const targetIndexInSiblings = siblingsWithoutDragged.findIndex(s => s.id === targetItem.id);
+          targetIndex = targetIndexInSiblings >= 0 ? targetIndexInSiblings + 1 : siblingsWithoutDragged.length;
+        } else {
+          // inside: 移动到目标下，作为第一个子节点
+          const actualTargetParentId = targetIsPublic ? targetItem.id : (targetItem.nodeId || targetItem.id);
+          onMoveItem(draggedItem, actualTargetParentId, 0);
+          endDrag();
+          return;
+        }
+        
+        // 确保 targetIndex 被正确设置
+        if (targetIndex === undefined) {
+          console.error('[TocItem] ERROR: targetIndex is undefined!', {
+            position,
+            targetItem,
+            siblingsWithoutDragged,
+          });
+          endDrag();
+          return;
+        }
+        
+        // 确保 targetIndex 是数字类型
+        const finalTargetIndex = typeof targetIndex === 'number' ? targetIndex : undefined;
+        if (finalTargetIndex === undefined) {
+          console.error('[TocItem] CRITICAL ERROR: targetIndex is not a number!', {
+            targetIndex,
+            targetIndexType: typeof targetIndex,
+            position,
+          });
+          endDrag();
+          return;
+        }
+        
+        onMoveItem(draggedItem, targetParentId, finalTargetIndex);
+      }
+      
+      endDrag();
+      // 清理引用
+      mouseDownPosRef.current = null;
+      isDraggingRef.current = false;
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+    
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+  };
+
+  // 辅助函数：在树中查找项目
+  const findItemInTree = (id: number): TocItem | null => {
+    const findItem = (items: TocItem[]): TocItem | null => {
+      for (const i of items) {
+        if (i.id === id) return i;
+        if (i.children) {
+          const found = findItem(i.children);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    
+    const isPublic = item.isPublic === true;
+    const searchTree = isPublic ? tocItems : userItems;
+    return findItem(searchTree);
+  };
+
+  // 辅助函数：查找父节点
+  const findParentInTree = (targetId: number): TocItem | null => {
+    const findParent = (items: TocItem[]): TocItem | null => {
+      for (const i of items) {
+        if (i.children) {
+          if (i.children.some(child => child.id === targetId)) {
+            return i;
+          }
+          const found = findParent(i.children);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    
+    const isPublic = item.isPublic === true;
+    const searchTree = isPublic ? tocItems : userItems;
+    return findParent(searchTree);
+  };
+
+  // 辅助函数：查找兄弟节点
+  const findSiblingsInTree = (targetId: number): TocItem[] => {
+    const findSiblings = (items: TocItem[]): TocItem[] => {
+      for (const i of items) {
+        if (i.children) {
+          if (i.children.some(child => child.id === targetId)) {
+            return i.children;
+          }
+          const result = findSiblings(i.children);
+          if (result.length > 0) return result;
+        }
+      }
+      return [];
+    };
+    
+    const isPublic = item.isPublic === true;
+    const searchTree = isPublic ? tocItems : userItems;
+    return findSiblings(searchTree);
+  };
+
+  // 辅助函数：检查是否是子节点
+  const isDescendantOf = (parent: TocItem, childId: number): boolean => {
+    if (parent.id === childId) return true;
+    if (parent.children) {
+      return parent.children.some(child => isDescendantOf(child, childId));
     }
+    return false;
   };
 
   return (
-    <div className="ml-4">
+    <div className="ml-4 min-w-0 -mr-2 relative" data-toc-item-id={item.id}>
+      {/* 插入指示器（在文档上方）- 使用绝对定位，不占用文档流空间 */}
+      {insertPosition === 'before' && (
+        <div 
+          className="absolute left-0 right-0 h-0.5 bg-blue-500 rounded-full z-10 pointer-events-none" 
+          data-toc-item-id={item.id}
+          style={{
+            top: '-2px', // 在元素上方
+          }}
+        />
+      )}
+      
+      {/* 拖拽占位符（原位置留空，显示虚线框） */}
+      {isBeingDragged && (
+        <div className="h-8 opacity-40 border-2 border-dashed border-gray-400 rounded mx-2 my-1 bg-gray-50 flex items-center pl-2 pointer-events-none">
+          <span className="text-gray-400 text-sm">{item.title}</span>
+        </div>
+      )}
+      
       <div
-        draggable={!!canDrag}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        className={`group flex items-center justify-between px-2 py-1 rounded hover:bg-gray-100 cursor-pointer transition-all ${
+        ref={itemRef}
+        data-toc-item-id={item.id}
+        onMouseDown={handleMouseDown}
+        className={`group flex items-center justify-between pl-2 pr-2 py-1 rounded hover:bg-gray-100 cursor-pointer transition-colors overflow-hidden min-w-0 ${
           isSelected ? 'bg-blue-100' : ''
         } ${
-          isDragging ? 'opacity-50 scale-95' : ''
+          isBeingDragged ? 'opacity-0' : 'relative'
         } ${
-          dragOver ? 'bg-blue-200 border-2 border-blue-400 border-dashed' : ''
+          insertPosition === 'before' || insertPosition === 'after' ? 'opacity-70' : ''
         } ${
           canDrag ? 'cursor-move' : ''
         }`}
+        style={{
+          // 被拖动时脱离文档流（使用 fixed 定位）
+          ...(isBeingDragged && dragPosition ? {
+            position: 'fixed',
+            left: `${dragPosition.x}px`,
+            top: `${dragPosition.y}px`,
+            zIndex: 1000,
+            width: itemRef.current?.offsetWidth || 'auto',
+            opacity: 0.9,
+            pointerEvents: 'none',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+          } : isBeingDragged ? {
+            // 如果还没有 dragPosition，先隐藏
+            position: 'absolute',
+            opacity: 0,
+            pointerEvents: 'none',
+          } : {}),
+          // 只使用颜色变化，不改变布局（避免 layout，只触发 paint）
+          backgroundColor: insertPosition === 'inside' 
+            ? 'rgb(191, 219, 254)' // bg-blue-200
+            : undefined,
+          outline: insertPosition === 'inside' 
+            ? '2px solid rgb(59, 130, 246)' // border-blue-500
+            : undefined,
+          outlineOffset: insertPosition === 'inside' ? '-2px' : undefined,
+        }}
         onClick={handleItemClick}
       >
         {isEditing ? (
@@ -249,27 +528,24 @@ export function TocItemComponent({
             <span
               className={`${
                 depth === 0 ? 'font-medium' : depth === 1 ? 'font-normal' : ''
-              } flex items-center gap-1`}
+              } flex items-center gap-1 flex-1 min-w-0 overflow-hidden`}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 onStartEditing(item);
               }}
             >
-              <span>📄</span>
-              {item.title}
+              <span className="flex-shrink-0">📄</span>
+              <span className="truncate">{item.title}</span>
             </span>
-            <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  // 根据 isPublic 判断传递正确的 parentId
-                  // 公共文档：使用 item.id（nodes.id），isPublic === true
-                  // 私有文档：使用 item.nodeId（nodes_user.id），isPublic === false
-                  // 使用明确的布尔值判断，避免 undefined 导致的错误
-                  const isPublic = item.isPublic === true; // 明确判断，只有 true 才是公共文档
+                  const isPublic = item.isPublic === true;
                   const parentId = isPublic ? item.id : (item.nodeId || item.id);
                   onCreateNewDoc(parentId, isPublic);
                 }}
+                onMouseDown={(e) => e.stopPropagation()}
                 className="p-1.5 rounded hover:bg-blue-100 transition-colors flex items-center justify-center"
                 title="新增文档"
               >
@@ -291,6 +567,7 @@ export function TocItemComponent({
               </button>
               <button
                 onClick={handleDelete}
+                onMouseDown={(e) => e.stopPropagation()}
                 className="p-1.5 rounded hover:bg-red-100 transition-colors flex items-center justify-center"
                 title="删除此文档"
               >
@@ -314,9 +591,20 @@ export function TocItemComponent({
           </>
         )}
       </div>
+      
+      {/* 插入指示器（在文档下方）- 使用绝对定位，不占用文档流空间 */}
+      {insertPosition === 'after' && (
+        <div 
+          className="absolute left-0 right-0 h-0.5 bg-blue-500 rounded-full z-10 pointer-events-none" 
+          data-toc-item-id={item.id}
+          style={{
+            bottom: '-2px', // 在元素下方
+          }}
+        />
+      )}
 
       {hasChildren && (
-        <div className="ml-2 border-l border-gray-200">
+        <div className="ml-2 border-l border-gray-200 min-w-0">
           {item.children?.map(child => (
             <TocItemComponent
               key={child.id}
@@ -342,4 +630,3 @@ export function TocItemComponent({
     </div>
   );
 }
-

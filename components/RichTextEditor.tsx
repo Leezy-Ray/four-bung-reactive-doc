@@ -36,13 +36,16 @@ const generateUserColor = (userId: number | string): string => {
  */
 const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
   ({ content }, ref) => {
-    const { documentId } = useEditor();
+    const { documentId, onSave } = useEditor();
     const { data: session } = useSession();
     const [yText, setYText] = useState<Y.Text>();
     const [isReady, setIsReady] = useState(false);
     
     const ydocRef = useRef<Y.Doc | null>(null);
     const providerRef = useRef<WebsocketProvider | null>(null);
+    const isMountedRef = useRef(true);
+    const quillEditorRef = useRef<QuillEditorHandle | null>(null);
+    const hasSavedOnDisconnectRef = useRef(false); // 防止重复保存
 
     // 获取 WebSocket URL（从环境变量或使用默认值）
     // 参考 TestEditor.tsx 的实现方式
@@ -80,6 +83,88 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       return url;
     };
 
+    // 页面卸载时的保存逻辑（beforeunload 事件）
+    useEffect(() => {
+      if (typeof window === 'undefined') return;
+
+      const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+        // 在页面卸载前尝试保存
+        if (providerRef.current && onSave && quillEditorRef.current) {
+          try {
+            const provider = providerRef.current;
+            if (provider.awareness) {
+              const states = provider.awareness.getStates();
+              const otherUsers = Array.from(states.entries()).filter(
+                ([clientId]) => clientId !== provider.awareness.clientID
+              );
+              
+              // 如果是最后一个用户，尝试保存
+              if (otherUsers.length === 0 && !hasSavedOnDisconnectRef.current) {
+                try {
+                  const currentContent = quillEditorRef.current.getContent();
+                  hasSavedOnDisconnectRef.current = true;
+                  
+                  // 尝试异步保存（在 beforeunload 中可能无法完成）
+                  const saveResult = onSave(currentContent);
+                  if (saveResult && typeof saveResult.catch === 'function') {
+                    saveResult.catch((error: any) => {
+                      console.error('页面卸载时自动保存失败:', error);
+                    });
+                  }
+                } catch (error) {
+                  console.error('页面卸载时保存失败:', error);
+                }
+              }
+            }
+          } catch (e) {
+            // 静默处理错误
+          }
+        }
+      };
+
+      // 监听页面可见性变化（更好的方式）
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === 'hidden') {
+          // 页面被隐藏（可能是切换标签页或关闭）
+          if (providerRef.current && onSave && quillEditorRef.current) {
+            try {
+              const provider = providerRef.current;
+              if (provider.awareness) {
+                const states = provider.awareness.getStates();
+                const otherUsers = Array.from(states.entries()).filter(
+                  ([clientId]) => clientId !== provider.awareness.clientID
+                );
+                
+                // 如果是最后一个用户，保存内容
+                if (otherUsers.length === 0 && !hasSavedOnDisconnectRef.current) {
+                  const currentContent = quillEditorRef.current.getContent();
+                  hasSavedOnDisconnectRef.current = true;
+                  
+                  // 异步保存，不阻塞
+                  const saveResult = onSave(currentContent);
+                  if (saveResult && typeof saveResult.catch === 'function') {
+                    saveResult.catch((error: any) => {
+                      console.error('页面隐藏时自动保存失败:', error);
+                    });
+                  }
+                }
+              }
+            } catch (error) {
+              console.error('页面隐藏时获取内容失败:', error);
+            }
+          }
+        }
+      };
+
+      window.addEventListener('beforeunload', handleBeforeUnload);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      return () => {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      };
+    }, [onSave, documentId]);
+
     // 初始化 YJS 文档和 WebSocket Provider
     useEffect(() => {
       if (!documentId) return;
@@ -88,6 +173,12 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       if (typeof window === 'undefined') {
         return;
       }
+
+      // 重置保存标记
+      hasSavedOnDisconnectRef.current = false;
+
+      // 标记组件已挂载
+      isMountedRef.current = true;
 
       // 创建 Y.Doc
       const ydoc = new Y.Doc();
@@ -106,82 +197,255 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         return; // 如果 URL 无效，提前返回
       }
       
-      const provider = new WebsocketProvider(wsUrl, roomName, ydoc);
-      providerRef.current = provider;
-
-      // 监听连接状态
-      const handleStatus = (event: { status: string }) => {
-        if (event.status === 'connected') {
-          setIsReady(true);
-        } else if (event.status === 'disconnected') {
-          setIsReady(false);
-        }
-      };
-
-      // 监听同步状态
-      const handleSync = (isSynced: boolean) => {
-        if (isSynced) {
-          setIsReady(true);
-        }
-      };
-
-      // 监听连接错误（静默处理，避免在 React Strict Mode 下产生噪音）
-      const handleConnectionError = (error: Error) => {
-        // 只在非清理阶段记录错误
-        if (providerRef.current) {
-          console.error('WebSocket connection error:', error);
-          setIsReady(false);
-        }
-      };
-
-      provider.on('status', handleStatus);
-      provider.on('sync', handleSync);
-      
-      // 尝试监听连接错误（如果支持）
-      try {
-        (provider as any).on('connection-error', handleConnectionError);
-      } catch (e) {
-        // 某些版本的 y-websocket 可能不支持这个事件
-      }
-
-      // 设置用户信息到 awareness
-      if (session?.user) {
-        const userId = session.user.id || 0;
-        const userName = session.user.name || session.user.email || 'Anonymous';
-        const userColor = generateUserColor(userId);
-        
-        provider.awareness.setLocalStateField("user", {
-          name: userName,
-          color: userColor,
-        });
-      }
-
-      // 设置初始状态
-      setYText(ytext);
-      setIsReady(true); // 允许编辑器在离线模式下工作
-
-      // 保存事件处理函数的引用，以便清理时使用
-      const cleanup = () => {
-        if (providerRef.current) {
-          try {
-            providerRef.current.off('status', handleStatus);
-            providerRef.current.off('sync', handleSync);
+      // 使用 setTimeout 延迟创建 provider，避免 React Strict Mode 导致的立即卸载问题
+      // 这给 React 时间稳定，减少不必要的连接尝试
+      const timeoutId = setTimeout(() => {
+        // 再次检查组件是否仍然挂载
+        if (!isMountedRef.current) {
+          // 如果组件已卸载，清理 Y.Doc 并返回
+          if (ydocRef.current) {
             try {
-              (providerRef.current as any).off('connection-error', handleConnectionError);
+              ydocRef.current.destroy();
             } catch (e) {
-              // 忽略，可能不支持
+              // 忽略清理错误
             }
-          } catch (e) {
-            console.warn('Cleanup: Error removing event listeners:', e);
+            ydocRef.current = null;
           }
+          return;
         }
-      };
-      
-      // 将 cleanup 函数保存到 ref 中，以便在清理函数中使用
-      (providerRef.current as any)._cleanup = cleanup;
+        
+        // 创建 provider，并处理可能的连接错误（在 React Strict Mode 下）
+        let provider: WebsocketProvider;
+        
+        // 临时覆盖 console.error 来抑制创建时的连接错误
+        const originalConsoleError = console.error;
+        console.error = (...args: any[]) => {
+          const errorMessage = args.join(' ');
+          // 抑制预期的 WebSocket 连接错误（React Strict Mode 导致的）
+          if (errorMessage.includes('WebSocket connection to') && 
+              errorMessage.includes('failed') &&
+              (errorMessage.includes('closed before the connection is established') ||
+               errorMessage.includes('WebSocket is closed'))) {
+            return; // 不输出这个错误
+          }
+          // 其他错误正常输出
+          originalConsoleError.apply(console, args);
+        };
+        
+        try {
+          provider = new WebsocketProvider(wsUrl, roomName, ydoc);
+          // 再次检查组件是否仍然挂载
+          if (!isMountedRef.current) {
+            // 如果组件在创建 provider 后立即卸载，标记为清理中并立即销毁
+            (provider as any)._isCleaningUp = true;
+            try {
+              provider.destroy();
+            } catch (e) {
+              // 忽略销毁错误
+            }
+            providerRef.current = null;
+            return;
+          }
+          providerRef.current = provider;
+        } catch (error) {
+          // 恢复 console.error
+          console.error = originalConsoleError;
+          // 如果创建 provider 时出错，清理并返回
+          if (ydocRef.current) {
+            try {
+              ydocRef.current.destroy();
+            } catch (e) {
+              // 忽略清理错误
+            }
+            ydocRef.current = null;
+          }
+          return;
+        } finally {
+          // 恢复 console.error（在成功创建后）
+          console.error = originalConsoleError;
+        }
+        
+        // 设置事件监听器等
+        // 监听断开连接事件，自动保存内容
+        const handleDisconnect = async () => {
+          // 防止重复保存
+          if (hasSavedOnDisconnectRef.current) {
+            return;
+          }
 
+          // 检查是否还有其他用户在线
+          if (provider && provider.awareness) {
+            const states = provider.awareness.getStates();
+            const otherUsers = Array.from(states.entries()).filter(
+              ([clientId]) => clientId !== provider.awareness.clientID
+            );
+            
+            // 如果是最后一个用户，或者没有其他用户，则保存
+            if (otherUsers.length === 0) {
+              try {
+                // 从 QuillEditor 获取内容
+                if (quillEditorRef.current && onSave) {
+                  const currentContent = quillEditorRef.current.getContent();
+                  hasSavedOnDisconnectRef.current = true;
+                  
+                  // 异步保存，不阻塞断开连接
+                  const saveResult = onSave(currentContent);
+                  if (saveResult && typeof saveResult.catch === 'function') {
+                    saveResult.catch((error: any) => {
+                      console.error('自动保存失败（断开连接时）:', error);
+                    });
+                  }
+                }
+              } catch (error) {
+                console.error('获取内容失败（断开连接时）:', error);
+              }
+            }
+          }
+        };
+
+        // 监听连接状态
+        const handleStatus = (event: { status: string }) => {
+          if (event.status === 'connected') {
+            setIsReady(true);
+          } else if (event.status === 'disconnected') {
+            setIsReady(false);
+            // 断开连接时尝试保存
+            handleDisconnect();
+          }
+        };
+
+        // 监听同步状态
+        const handleSync = (isSynced: boolean) => {
+          if (isSynced) {
+            setIsReady(true);
+          }
+        };
+
+        // 监听连接错误（静默处理，避免在 React Strict Mode 下产生噪音）
+        const handleConnectionError = (error: Error) => {
+          // 只在非清理阶段记录错误
+          if (providerRef.current && !(providerRef.current as any)._isCleaningUp) {
+            console.error('WebSocket connection error:', error);
+            setIsReady(false);
+          }
+        };
+
+        provider.on('status', handleStatus);
+        provider.on('sync', handleSync);
+        
+        // 尝试监听连接错误（如果支持）
+        try {
+          (provider as any).on('connection-error', handleConnectionError);
+        } catch (e) {
+          // 某些版本的 y-websocket 可能不支持这个事件
+        }
+
+        // 设置用户信息到 awareness
+        if (session?.user) {
+          const userId = session.user.id || 0;
+          const userName = session.user.name || session.user.email || 'Anonymous';
+          const userColor = generateUserColor(userId);
+          
+          provider.awareness.setLocalStateField("user", {
+            name: userName,
+            color: userColor,
+          });
+        }
+
+        // 监听 awareness 变化，检测其他用户（用于调试和监控）
+        const handleAwarenessChange = () => {
+          if (!provider || !provider.awareness) return;
+          
+          // 获取所有在线用户（排除自己）
+          const states = provider.awareness.getStates();
+          const otherUsers = Array.from(states.entries()).filter(
+            ([clientId]) => clientId !== provider.awareness.clientID
+          );
+          
+          // 可以在这里添加日志或其他逻辑
+          if (process.env.NODE_ENV === 'development') {
+            console.log(`在线用户数: ${states.size}, 其他用户数: ${otherUsers.length}`);
+          }
+        };
+
+        // 监听 awareness 变化
+        provider.awareness.on('change', handleAwarenessChange);
+
+        // 设置初始状态
+        setYText(ytext);
+        setIsReady(true); // 允许编辑器在离线模式下工作
+
+        // 保存事件处理函数的引用，以便清理时使用
+        const cleanup = () => {
+          if (providerRef.current) {
+            try {
+              providerRef.current.off('status', handleStatus);
+              providerRef.current.off('sync', handleSync);
+              // 移除 awareness 监听器
+              if (providerRef.current.awareness) {
+                providerRef.current.awareness.off('change', handleAwarenessChange);
+              }
+              try {
+                (providerRef.current as any).off('connection-error', handleConnectionError);
+              } catch (e) {
+                // 忽略，可能不支持
+              }
+            } catch (e) {
+              console.warn('Cleanup: Error removing event listeners:', e);
+            }
+          }
+        };
+        
+        // 将 cleanup 函数保存到 ref 中，以便在清理函数中使用
+        (providerRef.current as any)._cleanup = cleanup;
+        
+        // 保存 awareness 和 disconnect 处理函数，以便清理时使用
+        (providerRef.current as any)._handleAwarenessChange = handleAwarenessChange;
+        (providerRef.current as any)._handleDisconnect = handleDisconnect;
+      }, 0); // 使用 0ms 延迟，让 React 完成当前渲染周期
+      
       // 清理函数
       return () => {
+        // 清除 timeout（如果组件在 timeout 执行前卸载）
+        clearTimeout(timeoutId);
+        
+        // 标记组件已卸载，防止后续操作
+        isMountedRef.current = false;
+        
+        // 在断开连接前尝试保存（如果是最后一个用户）
+        if (providerRef.current && onSave && quillEditorRef.current) {
+          try {
+            const provider = providerRef.current;
+            if (provider.awareness) {
+              const states = provider.awareness.getStates();
+              const otherUsers = Array.from(states.entries()).filter(
+                ([clientId]) => clientId !== provider.awareness.clientID
+              );
+              
+              // 如果是最后一个用户，保存内容
+              if (otherUsers.length === 0 && !hasSavedOnDisconnectRef.current) {
+                try {
+                  const currentContent = quillEditorRef.current.getContent();
+                  hasSavedOnDisconnectRef.current = true;
+                  
+                  // 使用 navigator.sendBeacon 或 fetch 进行保存（不阻塞卸载）
+                  // 由于 onSave 是异步的，我们直接调用
+                  const saveResult = onSave(currentContent);
+                  if (saveResult && typeof saveResult.catch === 'function') {
+                    saveResult.catch((error: any) => {
+                      console.error('自动保存失败（组件卸载时）:', error);
+                    });
+                  }
+                } catch (error) {
+                  console.error('获取内容失败（组件卸载时）:', error);
+                }
+              }
+            }
+          } catch (e) {
+            // 静默处理错误
+          }
+        }
+        
         // 移除事件监听器
         const cleanup = (providerRef.current as any)?._cleanup;
         if (cleanup && typeof cleanup === 'function') {
@@ -197,16 +461,33 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           try {
             const provider = providerRef.current;
             
+            // 标记正在清理，防止连接错误处理器记录错误
+            (provider as any)._isCleaningUp = true;
+            
             // 临时覆盖 console.error 来抑制预期的清理错误
             const originalConsoleError = console.error;
-            let suppressedError = false;
+            
+            // 添加全局错误处理器来捕获 WebSocket 错误
+            const errorHandler = (event: ErrorEvent) => {
+              const errorMessage = event.message || '';
+              if (errorMessage.includes('WebSocket') && 
+                  (errorMessage.includes('closed before the connection is established') ||
+                   errorMessage.includes('failed'))) {
+                event.preventDefault();
+                event.stopPropagation();
+                return false;
+              }
+            };
+            
+            // 临时添加错误监听器
+            window.addEventListener('error', errorHandler, true);
             
             console.error = (...args: any[]) => {
               const errorMessage = args.join(' ');
               // 抑制预期的清理错误（React Strict Mode 导致的）
               if (errorMessage.includes('WebSocket is closed before the connection is established') ||
-                  errorMessage.includes('closed before the connection is established')) {
-                suppressedError = true;
+                  errorMessage.includes('closed before the connection is established') ||
+                  (errorMessage.includes('WebSocket connection to') && errorMessage.includes('failed'))) {
                 return; // 不输出这个错误
               }
               // 其他错误正常输出
@@ -214,22 +495,40 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
             };
             
             try {
-              // 先尝试断开连接（如果连接已建立）
+              // 检查 WebSocket 状态，只在连接已建立时断开
               // @ts-ignore - provider.ws 可能不存在于类型定义中
-              if (provider.ws && provider.ws.readyState !== WebSocket.CLOSED) {
-                provider.disconnect();
+              const ws = provider.ws;
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                // 只在 WebSocket 已打开时调用 disconnect
+                try {
+                  provider.disconnect();
+                } catch (disconnectError) {
+                  // 忽略断开连接时的错误
+                }
               }
-              // 然后销毁
-              provider.destroy();
+              // 对于 CONNECTING 或 CLOSED 状态，直接调用 destroy
+              // destroy() 会处理所有状态的清理，包括正在连接的 WebSocket
+              
+              // 销毁 provider（这会关闭 WebSocket，包括正在连接的状态）
+              try {
+                provider.destroy();
+              } catch (destroyError) {
+                // 忽略销毁时的错误（在 React Strict Mode 下这是预期的）
+              }
             } finally {
+              // 移除错误监听器
+              window.removeEventListener('error', errorHandler, true);
               // 恢复原始的 console.error
               console.error = originalConsoleError;
+              // 清除清理标志
+              delete (provider as any)._isCleaningUp;
             }
           } catch (e) {
             // 处理其他异常
             const errorMessage = e instanceof Error ? e.message : String(e);
             if (!errorMessage.includes('closed before the connection is established') &&
-                !errorMessage.includes('WebSocket is closed')) {
+                !errorMessage.includes('WebSocket is closed') &&
+                !errorMessage.includes('WebSocket connection')) {
               if (process.env.NODE_ENV === 'development') {
                 console.warn('Cleanup: Unexpected error destroying WebsocketProvider:', e);
               }
@@ -248,6 +547,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           ydocRef.current = null;
         }
         
+        // 更新状态（React 会在组件卸载后忽略这些更新）
         setYText(undefined);
         setIsReady(false);
       };
@@ -261,7 +561,17 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       );
     }
 
-    return <QuillEditor ref={ref} yText={yText} provider={providerRef.current!} initialContent={content} />;
+    // 同步 ref：将 QuillEditor 的 ref 同时传递给外部 ref 和内部 ref
+    const handleQuillEditorRef = (instance: QuillEditorHandle | null) => {
+      quillEditorRef.current = instance;
+      if (typeof ref === 'function') {
+        ref(instance);
+      } else if (ref) {
+        ref.current = instance;
+      }
+    };
+
+    return <QuillEditor ref={handleQuillEditorRef} yText={yText} provider={providerRef.current!} initialContent={content} />;
   }
 );
 

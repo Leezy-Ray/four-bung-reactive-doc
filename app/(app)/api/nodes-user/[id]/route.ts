@@ -85,14 +85,40 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const { name, parentId } = body;
+    const { name, parentId, targetIndex } = body;
 
     const userId = session.user.id as number;
 
-    // 如果提供了 parentId，执行移动操作
-    if (parentId !== undefined) {
+    // 获取当前节点信息
+    const currentFolder = await db.select()
+      .from(nodesUser)
+      .where(eq(nodesUser.id, folderId))
+      .limit(1);
+
+    if (currentFolder.length === 0) {
+      return NextResponse.json(
+        { success: false, error: '目录不存在' },
+        { status: 404 }
+      );
+    }
+
+    const currentParentId = currentFolder[0].parentId;
+
+    // 如果提供了 parentId 或 targetIndex，执行移动操作
+    // 注意：即使 parentId 没变，如果有 targetIndex，也需要更新 sort_order
+    if (parentId !== undefined || targetIndex !== undefined) {
+      // 确定实际的 parentId（如果有 targetIndex 但 parentId 没变，使用当前的 parentId）
+      const actualParentId = parentId !== undefined 
+        ? (parentId === null ? null : parseInt(parentId))
+        : currentParentId;
+      
       // 移动目录
-      await moveFolder(folderId, parentId === null ? null : parseInt(parentId), userId);
+      await moveFolder(
+        folderId, 
+        actualParentId, 
+        userId,
+        targetIndex !== undefined ? targetIndex : undefined
+      );
     } else if (name && name.trim()) {
       // 否则执行重命名操作
       await renameFolder(folderId, name.trim(), userId);

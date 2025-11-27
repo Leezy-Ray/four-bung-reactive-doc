@@ -25,9 +25,6 @@ export function EditorHeader({
   onToggleSidebar,
   selectedItemTitle,
   documentPermission,
-  autoSaveEnabled,
-  onToggleAutoSave,
-  
   session,
 }: EditorHeaderProps) {
   return (
@@ -96,7 +93,7 @@ export function EditorHeader({
         )}
       </div>
       <div className="flex items-center space-x-4">
-        {/* 自动保存开关 */}
+        {/* 自动保存开关
         <div className="flex items-center space-x-2">
           <label className="flex items-center cursor-pointer">
             <input
@@ -120,7 +117,7 @@ export function EditorHeader({
               自动保存 {autoSaveEnabled && '(每5秒)'}
             </span>
           </label>
-        </div>
+        </div> */}
 
         {/* 管理员权限管理链接 */}
         {session?.user?.role === 'admin' && (

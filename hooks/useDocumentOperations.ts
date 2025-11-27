@@ -330,8 +330,8 @@ export function useDocumentOperations({
     }
   }, [tocItems, userItems, selectedItem, saveCurrentContent, setTocItems, setUserItems, setSelectedItem]);
 
-  // 移动项目（拖拽）
-  const moveItem = useCallback(async (itemToMove: TocItem, targetParentId: number | null) => {
+  // 移动项目（拖拽）- 使用 targetIndex 方式
+  const moveItem = useCallback(async (itemToMove: TocItem, targetParentId: number | null, targetIndex?: number) => {
     await saveCurrentContent();
 
     try {
@@ -345,10 +345,18 @@ export function useDocumentOperations({
           return;
         }
 
+        const requestBody: { parentId: number | null; targetIndex?: number } = {
+          parentId: targetParentId,
+        };
+        // 注意：targetIndex 可能是 0，所以不能用 if (targetIndex) 判断
+        if (targetIndex !== undefined && targetIndex !== null) {
+          requestBody.targetIndex = targetIndex;
+        }
+        
         const response = await fetch(`/api/nodes/${nodeId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ parentId: targetParentId }),
+          body: JSON.stringify(requestBody),
         });
 
         const result = await response.json();
@@ -386,7 +394,10 @@ export function useDocumentOperations({
         const response = await fetch(`/api/nodes-user/${nodeId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ parentId: targetParentId }),
+          body: JSON.stringify({ 
+            parentId: targetParentId,
+            targetIndex: targetIndex !== undefined ? targetIndex : undefined,
+          }),
         });
 
         const result = await response.json();

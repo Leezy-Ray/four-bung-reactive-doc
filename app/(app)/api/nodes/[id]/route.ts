@@ -81,7 +81,7 @@ export async function PUT(
     }
     
     const body = await request.json();
-    const { title, parentId, content } = body;
+    const { title, parentId, content, targetIndex } = body;
     
     const node = await getNodeById(nodeId);
     if (!node) {
@@ -93,10 +93,16 @@ export async function PUT(
 
     const userId = session.user.id as number;
 
-    // 如果提供了 parentId，执行移动操作
-    if (parentId !== undefined) {
+    // 如果提供了 parentId 或 targetIndex，执行移动操作
+    // 注意：如果有 targetIndex，即使 parentId 没变，也需要更新 sort_order
+    if (parentId !== undefined || targetIndex !== undefined) {
+      // 确定实际的 parentId（如果有 targetIndex 但 parentId 没变，使用当前的 parentId）
+      const actualParentId = parentId !== undefined 
+        ? (parentId === null ? null : parseInt(parentId))
+        : node.parentId;
+      
       // 移动节点（内部会检查源节点和目标节点的编辑权限）
-      await moveNode(nodeId, parentId === null ? null : parseInt(parentId), userId);
+      await moveNode(nodeId, actualParentId, userId, targetIndex);
     } else {
       // 否则执行其他更新操作
       
@@ -111,6 +117,11 @@ export async function PUT(
       // 更新节点标题
       if (title !== undefined && title !== node.title) {
         await updateNode(nodeId, { title });
+        // 同步更新关联的 documents_public 表的标题
+        if (node.documentId) {
+          const { updateDocument } = await import('@/lib/db/queries');
+          await updateDocument(node.documentId, { title }, true); // isPublic = true (nodes 表关联公共文档)
+        }
         // 标题改变后需要更新路径
         await updateNodePath(nodeId);
       }

@@ -47,7 +47,7 @@ interface SlashCommandTooltipProps {
 /**
  * 默认的 tooltip 选项
  */
-const defaultTooltipOptions: TooltipOption[] = [
+export const defaultTooltipOptions: TooltipOption[] = [
   { id: 'h1', label: 'H1', format: 'header', value: 1 },
   { id: 'h2', label: 'H2', format: 'header', value: 2 },
   { id: 'h3', label: 'H3', format: 'header', value: 3 },

@@ -6,7 +6,7 @@ import type { RichTextEditorHandle } from '@/components/RichTextEditor';
 
 interface EditorContextType {
   content?: ContentDelta | null;
-  onSave?: (content: ContentDelta) => void;
+  onSave?: (content: ContentDelta) => void | Promise<void>;
   editorRef?: MutableRefObject<RichTextEditorHandle | null>;
   documentPath?: string; // 文档路径，例如 "介绍/配置环境" 或 "高级配置"
   documentId?: number; // 文档ID，用于 YJS 协同编辑的房间名

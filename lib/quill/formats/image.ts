@@ -2,7 +2,7 @@
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import Quill from 'quill';
-import { getQuillInstanceFromNode } from '@/lib/quill/utils/quill-instance';
+import { getGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
 
 // 获取 BlockEmbed 类
 const BlockEmbed = Quill.import('blots/block/embed') as any;
@@ -89,6 +89,87 @@ export class ImageBlot extends BlockEmbed {
   attach() {
     super.attach();
     this.renderImage();
+    this.setupClickHandler();
+  }
+
+  setupClickHandler() {
+    const domNode = this.domNode as HTMLElement;
+    if (!domNode || !(domNode instanceof HTMLElement)) {
+      return;
+    }
+
+    // 添加点击事件监听器，阻止光标出现在blot所在的行
+    const handleClick = (e: MouseEvent) => {
+      // 获取Quill实例
+      const quill = getGlobalQuillInstance() 
+      if (!quill) {
+        return;
+      }
+
+      // 获取点击位置相对于blot的位置
+      const rect = domNode.getBoundingClientRect();
+      const clickY = e.clientY;
+      
+      // 检查是否点击在调整大小的手柄区域（底部8px区域）
+      const resizeHandleHeight = 8;
+      const isResizeHandle = clickY >= rect.bottom - resizeHandleHeight;
+      
+      // 如果点击的是调整大小的手柄，不处理（让调整大小功能正常工作）
+      if (isResizeHandle) {
+        return;
+      }
+
+      // 阻止默认行为，防止光标出现在blot所在的行
+      e.preventDefault();
+      e.stopPropagation();
+
+      // 找到这个blot在文档中的位置
+      const blot = (quill as any).scroll.find(domNode, true);
+      if (!blot) {
+        return;
+      }
+
+      // 获取blot的索引位置
+      const blotIndex = blot.offset((quill as any).scroll);
+
+      // 计算blot的中心位置
+      const blotCenterY = rect.top + rect.height / 2;
+
+      // 如果点击在上半部分，将光标放在上一行；否则放在下一行
+      let targetIndex: number;
+      if (clickY < blotCenterY) {
+        // 点击在上半部分，光标放在上一行（blot之前）
+        targetIndex = blotIndex;
+      } else {
+        // 点击在下半部分，光标放在下一行（blot之后）
+        // BlockEmbed占据一个位置，所以下一行是blotIndex + 1
+        targetIndex = blotIndex + 1;
+      }
+
+      // 确保索引有效
+      const docLength = quill.getLength();
+      if (targetIndex < 0) {
+        targetIndex = 0;
+      } else if (targetIndex > docLength) {
+        targetIndex = docLength;
+      }
+
+      // 设置光标位置
+      // 使用setTimeout确保在事件处理完成后设置光标
+      setTimeout(() => {
+        try {
+          quill.setSelection(targetIndex, 0, 'user');
+        } catch (error) {
+          console.warn('ImageBlot: Failed to set selection', error);
+        }
+      }, 0);
+    };
+
+    // 使用capture阶段捕获事件，确保在其他处理之前处理
+    domNode.addEventListener('click', handleClick, true);
+    
+    // 保存事件处理器引用，以便在detach时清理
+    (domNode as any).__imageBlotClickHandler = handleClick;
   }
 
   renderImage() {
@@ -104,7 +185,7 @@ export class ImageBlot extends BlockEmbed {
       : value;
     
     // 获取 Quill 实例（用于检查是否可编辑）
-    const quill = getQuillInstanceFromNode(domNode);
+    const quill =getGlobalQuillInstance()
     const editable = quill ? (quill.root as HTMLElement).contentEditable !== 'false' : false;
     
     // 创建 React 元素
@@ -130,6 +211,7 @@ export class ImageBlot extends BlockEmbed {
         }),
         editable && React.createElement('div', {
           key: 'resize-handle',
+          'data-resize-handle': 'true',
           onMouseDown: (e: React.MouseEvent) => {
             e.preventDefault();
             e.stopPropagation();
@@ -222,6 +304,14 @@ export class ImageBlot extends BlockEmbed {
   }
 
   detach() {
+    // 清理点击事件监听器
+    const domNode = this.domNode as HTMLElement;
+    if (domNode && (domNode as any).__imageBlotClickHandler) {
+      const handler = (domNode as any).__imageBlotClickHandler;
+      domNode.removeEventListener('click', handler, true);
+      delete (domNode as any).__imageBlotClickHandler;
+    }
+
     // 清理 React root
     if (this.reactRoot) {
       const rootToUnmount = this.reactRoot;

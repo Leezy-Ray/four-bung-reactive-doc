@@ -1,6 +1,6 @@
 import { db } from './queries';
 import { nodes } from './schema';
-import { eq, isNull, asc } from 'drizzle-orm';
+import { eq, isNull, asc, sql, and, gte, ne } from 'drizzle-orm';
 
 /**
  * 根据节点ID生成完整路径
@@ -63,7 +63,17 @@ export async function getMaxSortOrder(parentId: number | null): Promise<number> 
     .orderBy(asc(nodes.sortOrder));
   
   if (result.length === 0) return 0;
-  return result[result.length - 1].sortOrder + 1;
+  // 使用步长 10，返回下一个可用的 sortOrder
+  // 如果最后一个节点的 sortOrder 是 10, 20, 30，那么新节点应该是 40
+  // 如果最后一个节点的 sortOrder 是 1, 2, 3（旧数据），我们需要重新分配
+  const lastSortOrder = result[result.length - 1].sortOrder;
+  // 如果最后一个 sortOrder 不是 10 的倍数，说明是旧数据，需要重新分配
+  if (lastSortOrder % 10 !== 0) {
+    // 返回 (数量 * 10)，这样新节点会是正确的步长值
+    return result.length * 10;
+  }
+  // 否则返回最后一个值 + 10
+  return lastSortOrder + 10;
 }
 
 /**
@@ -71,11 +81,13 @@ export async function getMaxSortOrder(parentId: number | null): Promise<number> 
  * @param nodeId 要移动的节点ID
  * @param newParentId 新父节点ID（null 表示移动到根目录）
  * @param userId 用户ID（用于权限检查）
+ * @param insertBeforeId 可选：插入到指定节点之前（用于在两个文档之间插入）
  */
 export async function moveNode(
   nodeId: number,
   newParentId: number | null,
-  userId: number
+  userId: number,
+  targetIndex?: number
 ) {
   const { getNodeById } = await import('./queries');
   const { canEditDocument } = await import('@/lib/auth/permissions');
@@ -138,23 +150,46 @@ export async function moveNode(
       
       if (newParentResult.length > 0) {
         newLevel = newParentResult[0].level + 1;
-        // 获取新父节点下的最大排序顺序（在事务中查询）
-        const childrenResult = await tx
-          .select()
-          .from(nodes)
-          .where(eq(nodes.parentId, newParentId))
-          .orderBy(asc(nodes.sortOrder));
-        newSortOrder = childrenResult.length === 0 ? 0 : childrenResult[childrenResult.length - 1].sortOrder + 1;
+      }
+    }
+
+    // 获取同级节点列表（用于重新分配 sort_order）
+    // 注意：需要排除当前节点，因为我们要重新插入它
+    const siblingsQuery = newParentId === null 
+      ? tx.select().from(nodes).where(and(isNull(nodes.parentId), ne(nodes.id, nodeId)))
+      : tx.select().from(nodes).where(and(eq(nodes.parentId, newParentId), ne(nodes.id, nodeId)));
+    
+    const siblingsWithoutCurrent = await siblingsQuery.orderBy(asc(nodes.sortOrder));
+
+    // 使用 targetIndex 方式：重新分配所有兄弟节点的 sort_order
+    if (targetIndex !== undefined) {
+      // 在目标位置插入当前节点，然后重新分配所有节点的 sort_order（步长 10）
+      const finalSiblings = [...siblingsWithoutCurrent];
+      finalSiblings.splice(targetIndex, 0, node);
+      
+      // 重新分配所有节点的 sort_order（包括当前节点）
+      // 注意：当前节点会在最后单独更新，所以这里只更新其他节点
+      for (let i = 0; i < finalSiblings.length; i++) {
+        const sibling = finalSiblings[i];
+        const newSort = i * 10;
+        
+        if (sibling.id === nodeId) {
+          // 当前节点，稍后一起更新
+          newSortOrder = newSort;
+        } else {
+          // 其他节点，立即更新
+          await tx
+            .update(nodes)
+            .set({
+              sortOrder: newSort,
+              updatedAt: new Date(),
+            })
+            .where(eq(nodes.id, sibling.id));
+        }
       }
     } else {
-      // 移动到根目录
-      newLevel = 1;
-      const rootChildrenResult = await tx
-        .select()
-        .from(nodes)
-        .where(isNull(nodes.parentId))
-        .orderBy(asc(nodes.sortOrder));
-      newSortOrder = rootChildrenResult.length === 0 ? 0 : rootChildrenResult[rootChildrenResult.length - 1].sortOrder + 1;
+      // 默认：添加到末尾
+      newSortOrder = siblingsWithoutCurrent.length * 10;
     }
 
     // 6. 更新节点的 parentId、level 和 sortOrder

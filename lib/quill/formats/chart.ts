@@ -3,7 +3,7 @@ import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import Quill from 'quill';
 import ChartDataComponent from '@/components/ChartData';
-import { getQuillInstanceFromNode } from '@/lib/quill/utils/quill-instance';
+import {  getGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
 
 // 获取 BlockEmbed 类
 const BlockEmbed = Quill.import('blots/block/embed') as any;
@@ -92,6 +92,98 @@ export class ChartBlot extends BlockEmbed {
   attach() {
     super.attach();
     this.renderChart();
+    this.setupClickHandler();
+  }
+
+  setupClickHandler() {
+    const domNode = this.domNode as HTMLElement;
+    if (!domNode || !(domNode instanceof HTMLElement)) {
+      return;
+    }
+
+    // 添加点击事件监听器，阻止光标出现在blot所在的行
+    const handleClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      
+      // 检查点击目标是否是交互元素（按钮、输入框、选择框等）
+      const isInteractiveElement = target.closest('button, input, select, textarea, a[href]') !== null;
+      
+      // 如果是交互元素，不阻止事件，让它们正常工作
+      if (isInteractiveElement) {
+        return;
+      }
+      
+      // 获取Quill实例
+      const quill = getGlobalQuillInstance() 
+      if (!quill) {
+        return;
+      }
+
+      // 获取点击位置相对于blot的位置
+      const rect = domNode.getBoundingClientRect();
+      const clickY = e.clientY;
+      
+      // 检查是否点击在调整大小的手柄区域（底部8px区域）
+      // ChartDataComponent 可能有调整大小手柄，检查底部区域
+      const resizeHandleHeight = 8;
+      const isResizeHandle = clickY >= rect.bottom - resizeHandleHeight;
+      
+      // 如果点击的是调整大小的手柄，不处理（让调整大小功能正常工作）
+      if (isResizeHandle) {
+        return;
+      }
+
+      // 阻止默认行为，防止光标出现在blot所在的行
+      e.preventDefault();
+      e.stopPropagation();
+
+      // 找到这个blot在文档中的位置
+      const blot = (quill as any).scroll.find(domNode, true);
+      if (!blot) {
+        return;
+      }
+
+      // 获取blot的索引位置
+      const blotIndex = blot.offset((quill as any).scroll);
+
+      // 计算blot的中心位置
+      const blotCenterY = rect.top + rect.height / 2;
+
+      // 如果点击在上半部分，将光标放在上一行；否则放在下一行
+      let targetIndex: number;
+      if (clickY < blotCenterY) {
+        // 点击在上半部分，光标放在上一行（blot之前）
+        targetIndex = blotIndex;
+      } else {
+        // 点击在下半部分，光标放在下一行（blot之后）
+        // BlockEmbed占据一个位置，所以下一行是blotIndex + 1
+        targetIndex = blotIndex + 1;
+      }
+
+      // 确保索引有效
+      const docLength = quill.getLength();
+      if (targetIndex < 0) {
+        targetIndex = 0;
+      } else if (targetIndex > docLength) {
+        targetIndex = docLength;
+      }
+
+      // 设置光标位置
+      // 使用setTimeout确保在事件处理完成后设置光标
+      setTimeout(() => {
+        try {
+          quill.setSelection(targetIndex, 0, 'user');
+        } catch (error) {
+          console.warn('ChartBlot: Failed to set selection', error);
+        }
+      }, 0);
+    };
+
+    // 使用capture阶段捕获事件，确保在其他处理之前处理
+    domNode.addEventListener('click', handleClick, true);
+    
+    // 保存事件处理器引用，以便在detach时清理
+    (domNode as any).__chartBlotClickHandler = handleClick;
   }
 
   renderChart() {
@@ -104,8 +196,18 @@ export class ChartBlot extends BlockEmbed {
     // 先读取当前 DOM 中的高度（可能已经被 onHeightUpdate 更新）
     const value = (this.constructor as typeof ChartBlot).value(domNode);
     
+    // 确保容器有明确的高度
+    const chartHeight = value.height || '400px';
+    
+    if (!domNode.style.height || domNode.style.height === 'auto' || domNode.style.height === '0px') {
+      domNode.style.height = chartHeight;
+    }
+    if (!domNode.style.minHeight || domNode.style.minHeight === 'auto' || domNode.style.minHeight === '0px') {
+      domNode.style.minHeight = chartHeight;
+    }
+    
     // 获取 Quill 实例（用于检查是否可编辑）
-    const quill = getQuillInstanceFromNode(domNode);
+    const quill = getGlobalQuillInstance()
     const editable = quill ? (quill.root as HTMLElement).contentEditable !== 'false' : false;
     
     // 创建 React 元素 - 直接使用 ChartData 组件
@@ -115,8 +217,7 @@ export class ChartBlot extends BlockEmbed {
       endYear: value.endYear,
       yAxisMin: value.yAxisMin,
       yAxisMax: value.yAxisMax,
-      height: value.height || '400px',
-      editable,
+      height: chartHeight,
       onHeightUpdate: (newHeight: string) => {
         // 更新 DOM 属性
         domNode.setAttribute('data-chart-height', newHeight);
@@ -124,7 +225,10 @@ export class ChartBlot extends BlockEmbed {
         domNode.style.minHeight = newHeight;
         
         // 重新渲染组件以更新 height prop
-        this.renderChart();
+        // 延迟一下，确保 DOM 更新完成
+        setTimeout(() => {
+          this.renderChart();
+        }, 50);
         
         // 通知 Quill 内容已更改
         if (quill && typeof (quill as any).update === 'function') {
@@ -138,13 +242,22 @@ export class ChartBlot extends BlockEmbed {
       // 使用现有的 root 更新组件
       this.reactRoot.render(chartElement);
     } else {
-      // 创建新的 React root 并渲染组件
+      // 直接创建 React root，让 React 组件自己处理容器尺寸检查
+      // 因为 React 组件内部已经有完善的容器尺寸检查机制
       this.reactRoot = createRoot(domNode);
       this.reactRoot.render(chartElement);
     }
   }
 
   detach() {
+    // 清理点击事件监听器
+    const domNode = this.domNode as HTMLElement;
+    if (domNode && (domNode as any).__chartBlotClickHandler) {
+      const handler = (domNode as any).__chartBlotClickHandler;
+      domNode.removeEventListener('click', handler, true);
+      delete (domNode as any).__chartBlotClickHandler;
+    }
+
     // 清理 React root
     if (this.reactRoot) {
       const rootToUnmount = this.reactRoot;

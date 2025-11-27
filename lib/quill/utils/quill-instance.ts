@@ -36,40 +36,40 @@ export function clearGlobalQuillInstance() {
   globalQuillInstance = null;
 }
 
-/**
- * 从 DOM 节点获取 Quill 实例（保留用于向后兼容）
- * @deprecated 优先使用 getGlobalQuillInstance()
- */
-export function getQuillInstanceFromNode(domNode: HTMLElement): Quill | null {
-  // 优先使用全局实例
-  if (globalQuillInstance) {
-    return globalQuillInstance;
-  }
+// /**
+//  * 从 DOM 节点获取 Quill 实例（保留用于向后兼容）
+//  * @deprecated 优先使用 getGlobalQuillInstance()
+//  */
+// export function getQuillInstanceFromNode(domNode: HTMLElement): Quill | null {
+//   // 优先使用全局实例
+//   if (globalQuillInstance) {
+//     return globalQuillInstance;
+//   }
   
-  // 查找 .ql-container 元素
-  const containerElement = domNode.closest('.ql-container') as HTMLElement;
-  if (!containerElement) {
-    return null;
-  }
+//   // 查找 .ql-container 元素
+//   const containerElement = domNode.closest('.ql-container') as HTMLElement;
+//   if (!containerElement) {
+//     return null;
+//   }
   
-  // 从 WeakMap 中获取
-  const instance = quillInstanceMap.get(containerElement);
-  if (instance) {
-    return instance;
-  }
+//   // 从 WeakMap 中获取
+//   const instance = quillInstanceMap.get(containerElement);
+//   if (instance) {
+//     return instance;
+//   }
   
-  // 尝试通过 Quill.find() 作为备用方法
-  try {
-    const found = Quill.find(containerElement);
-    if (found && 'root' in found && 'getContents' in found) {
-      const quill = found as Quill;
-      quillInstanceMap.set(containerElement, quill);
-      return quill;
-    }
-  } catch (e) {
-    console.warn('getQuillInstanceFromNode: Failed to find Quill via Quill.find()', e);
-  }
+//   // 尝试通过 Quill.find() 作为备用方法
+//   try {
+//     const found = Quill.find(containerElement);
+//     if (found && 'root' in found && 'getContents' in found) {
+//       const quill = found as Quill;
+//       quillInstanceMap.set(containerElement, quill);
+//       return quill;
+//     }
+//   } catch (e) {
+//     console.warn('getQuillInstanceFromNode: Failed to find Quill via Quill.find()', e);
+//   }
   
-  return null;
-}
+//   return null;
+// }
 

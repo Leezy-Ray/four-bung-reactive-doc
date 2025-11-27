@@ -1,6 +1,6 @@
 'use client';
 
-import  { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import  { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import ReactECharts from 'echarts-for-react';
 
 interface ChartData {
@@ -28,7 +28,7 @@ interface ChartDataProps {
   yAxisMin?: number;
   yAxisMax?: number;
   height?: string; // 图表高度
-  editable?: boolean; // 是否可编辑参数
+
   onHeightUpdate?: (height: string) => void; // 高度更新回调
 }
 
@@ -39,7 +39,7 @@ export default function ChartDataComponent({
   yAxisMin,
   yAxisMax,
   height = '400px',
-  editable = false,
+
   onHeightUpdate,
 }: ChartDataProps) {
   const [metrics, setMetrics] = useState<Metric[]>([]);
@@ -55,6 +55,7 @@ export default function ChartDataComponent({
   const [showConfig, setShowConfig] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const innerContainerRef = useRef<HTMLDivElement>(null);
   const [localHeight, setLocalHeight] = useState<string | null>(null);
   const localHeightRef = useRef<string | null>(null);
   const rafIdRef = useRef<number | null>(null);
@@ -126,40 +127,128 @@ export default function ChartDataComponent({
     }
   }, [height, isResizing, localHeight]);
 
-  // 检查容器是否准备好（有有效高度）
-  useEffect(() => {
-    if (containerRef.current && chartData) {
-      const checkReady = () => {
-        if (containerRef.current && containerRef.current.clientHeight > 0 && containerRef.current.clientWidth > 0) {
-          setContainerReady(true);
-        } else {
-          setContainerReady(false);
-          // 如果还没准备好，延迟再检查（最多检查10次）
-          let checkCount = 0;
-          const maxChecks = 10;
-          const intervalId = setInterval(() => {
-            checkCount++;
-            if (containerRef.current && containerRef.current.clientHeight > 0 && containerRef.current.clientWidth > 0) {
+  // 检查容器是否准备好的函数（在 ref 回调中调用）
+  const checkContainerReady = useCallback(() => {
+    // 如果已经准备好了，直接返回 true
+    if (containerReady) {
+      return true;
+    }
+    
+    if (!containerRef.current || !innerContainerRef.current) {
+      return false;
+    }
+    
+    const outerHeight = containerRef.current.clientHeight || 0;
+    const outerWidth = containerRef.current.clientWidth || 0;
+    const innerHeight = innerContainerRef.current.clientHeight || 0;
+    const innerWidth = innerContainerRef.current.clientWidth || 0;
+    
+    // 对于多列布局，高度可能为0或很小，但宽度应该有效
+    // 对于独立图表，高度和宽度都应该有效
+    const isInMultiColumn = !onHeightUpdate;
+    const hasValidSize = isInMultiColumn
+      ? (outerWidth > 0 && innerWidth > 0 && (outerHeight > 0 || innerHeight > 0))
+      : (outerHeight > 0 && outerWidth > 0 && innerHeight > 0 && innerWidth > 0);
+    
+    if (hasValidSize) {
+      setContainerReady(true);
+      return true;
+    }
+    
+    return false;
+  }, [containerReady, onHeightUpdate]);
+  
+  // 使用 useLayoutEffect 在 DOM 更新后立即检查（同步执行）
+  useLayoutEffect(() => {
+    if (!chartData) {
+      setContainerReady(false);
+      return;
+    }
+    
+    // 如果已经准备好了，不需要重复检查
+    if (containerReady) {
+      return;
+    }
+    
+    let intervalId: NodeJS.Timeout | null = null;
+    let rafId: number | null = null;
+    
+    // 延迟一帧检查，确保 DOM 已完全更新
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      
+      // 再次检查是否已经准备好了（可能在 ref 回调中已经设置）
+      const isReady = checkContainerReady();
+      
+      if (!isReady) {
+        // 如果还没准备好，延迟再检查（最多检查20次）
+        let checkCount = 0;
+        const maxChecks = 20;
+        intervalId = setInterval(() => {
+          checkCount++;
+          
+          // 直接检查容器尺寸，不依赖 containerReady 状态（避免闭包问题）
+          if (containerRef.current && innerContainerRef.current) {
+            const outerHeight = containerRef.current.clientHeight || 0;
+            const outerWidth = containerRef.current.clientWidth || 0;
+            const innerHeight = innerContainerRef.current.clientHeight || 0;
+            const innerWidth = innerContainerRef.current.clientWidth || 0;
+            const isInMultiColumn = !onHeightUpdate;
+            const hasValidSize = isInMultiColumn
+              ? (outerWidth > 0 && innerWidth > 0 && (outerHeight > 0 || innerHeight > 0))
+              : (outerHeight > 0 && outerWidth > 0 && innerHeight > 0 && innerWidth > 0);
+            
+            if (hasValidSize) {
               setContainerReady(true);
-              clearInterval(intervalId);
-            } else if (checkCount >= maxChecks) {
-              // 如果检查了10次还没准备好，强制设置为true（避免无限等待）
-              setContainerReady(true);
-              clearInterval(intervalId);
+              clearInterval(intervalId!);
+              intervalId = null;
+              return;
             }
-          }, 100);
-          return () => clearInterval(intervalId);
+          }
+          
+          if (checkCount >= maxChecks) {
+            // 强制设置，避免无限等待（在某些情况下，容器可能需要更长时间才能准备好）
+            setContainerReady(true);
+            clearInterval(intervalId!);
+            intervalId = null;
+          }
+        }, 50);
+      }
+    });
+    
+    // 使用 ResizeObserver 监听尺寸变化
+    if (!containerRef.current || !innerContainerRef.current) {
+      return () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+        }
+        if (intervalId) {
+          clearInterval(intervalId);
         }
       };
-      checkReady();
-    } else {
-      setContainerReady(false);
     }
-  }, [height, localHeight, chartData]);
+    
+    const resizeObserver = new ResizeObserver(() => {
+      checkContainerReady();
+    });
+    
+    resizeObserver.observe(containerRef.current);
+    resizeObserver.observe(innerContainerRef.current);
+    
+    return () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      if (intervalId) {
+        clearInterval(intervalId);
+      }
+      resizeObserver.disconnect();
+    };
+  }, [chartData, checkContainerReady, containerReady]);
 
   // 处理拖动调整高度
   useEffect(() => {
-    if (!isResizing || !containerRef.current || !onHeightUpdate || !editable) return;
+    if (!isResizing || !containerRef.current || !onHeightUpdate ) return;
 
     const handleMouseMove = (e: MouseEvent) => {
       if (!containerRef.current) return;
@@ -199,10 +288,33 @@ export default function ChartDataComponent({
         // 使用 setTimeout 确保状态更新后再调用回调
         setTimeout(() => {
           onHeightUpdate(finalHeight);
-          // 回调完成后，清除本地状态，让组件使用新的 height prop
-          setTimeout(() => {
-            setLocalHeight(null);
-          }, 0);
+          // 回调完成后，等待容器准备好再清除本地状态
+          let checkCount = 0;
+          const maxChecks = 15; // 最多等待1.5秒
+          const checkAndClear = () => {
+            checkCount++;
+            const outerHeight = containerRef.current?.clientHeight || 0;
+            const outerWidth = containerRef.current?.clientWidth || 0;
+            const innerHeight = innerContainerRef.current?.clientHeight || 0;
+            const innerWidth = innerContainerRef.current?.clientWidth || 0;
+            
+            if (outerHeight > 0 && outerWidth > 0 && innerHeight > 0 && innerWidth > 0) {
+              // 容器已准备好，可以安全清除本地状态
+              setTimeout(() => {
+                setLocalHeight(null);
+              }, 50);
+            } else if (checkCount < maxChecks) {
+              // 容器还没准备好，继续等待
+              setTimeout(checkAndClear, 100);
+            } else {
+              // 超过最大等待次数，强制清除（避免无限等待）
+              setTimeout(() => {
+                setLocalHeight(null);
+              }, 50);
+            }
+          };
+          // 延迟一下再检查，给DOM一些时间更新
+          setTimeout(checkAndClear, 100);
         }, 0);
       } else {
         setLocalHeight(null);
@@ -225,7 +337,7 @@ export default function ChartDataComponent({
         rafIdRef.current = null;
       }
     };
-  }, [isResizing, editable, onHeightUpdate]);
+  }, [isResizing, , onHeightUpdate]);
 
   // 辅助函数：计算一年中的第几天
   const getDayOfYear = (month: number, day: number): number => {
@@ -344,6 +456,14 @@ export default function ChartDataComponent({
       }
     }
     
+    // 计算每月1号在dailyLabels中的索引位置
+    const monthFirstDayIndices: number[] = [];
+    let currentIndex = 0;
+    for (let month = 0; month < 12; month++) {
+      monthFirstDayIndices.push(currentIndex);
+      currentIndex += daysInMonth[month];
+    }
+    
     return {
       title: {
         text: `${metricName} (${localStartYear}-${localEndYear})`,
@@ -352,12 +472,12 @@ export default function ChartDataComponent({
       tooltip: {
         trigger: 'axis',
         formatter: function (params: any) {
-          const dateIndex = dailyLabels.indexOf(params[0].name);
+          const dateIndex = params[0].dataIndex;
           
-          let result = params[0].name + '<br/>';
+          let result = (dailyLabels[dateIndex] || '') + '<br/>';
           params.forEach((param: any) => {
             const year = param.seriesName ? param.seriesName.replace(' (日数据)', '') : '';
-            if (year && allDailyDataRef.current[year] && dateIndex >= 0) {
+            if (year && allDailyDataRef.current[year] && dateIndex >= 0 && dateIndex < allDailyDataRef.current[year].length) {
               const originalData = allDailyDataRef.current[year][dateIndex];
               if (originalData !== null) {
                 if (!originalData.isOriginal) {
@@ -387,15 +507,32 @@ export default function ChartDataComponent({
         type: 'category',
         data: dailyLabels,
         axisLabel: {
-          interval: 29,
-          rotate: 45,
-          fontSize: 15
+          formatter: function (value: string, index: number) {
+            // 只显示每月1号的标签，显示为月份数字（1-12）
+            const monthIndex = monthFirstDayIndices.indexOf(index);
+            if (monthIndex !== -1) {
+              return (monthIndex + 1).toString();
+            }
+            return '\n'; // 其他日期返回换行符，避免ECharts隐藏标签
+          },
+          interval: function (index: number) {
+            // 只在每月1号的位置显示标签
+            return monthFirstDayIndices.indexOf(index) !== -1;
+          },
+          fontSize: 15,
+          showMinLabel: true,
+          showMaxLabel: true
         }
       },
       yAxis: {
         type: 'value',
         min: yAxisMinValue,
-        max: yAxisMaxValue
+        max: yAxisMaxValue,
+        axisLabel: {
+          formatter: function (value: number) {
+            return value.toString();
+          }
+        }
       },
       series: detailedSeries,
       dataZoom: [
@@ -441,7 +578,7 @@ export default function ChartDataComponent({
 
   return (
     <div className="relative" style={{ width: '100%', height: heightValue, minHeight: isInMultiColumn ? '100%' : heightValue, display: 'flex', flexDirection: 'column' }}>
-      {editable && (
+    
         <div className="mb-2 flex justify-end">
           <button
             onClick={() => setShowConfig(!showConfig)}
@@ -450,9 +587,9 @@ export default function ChartDataComponent({
             {showConfig ? '隐藏配置' : '编辑配置'}
           </button>
         </div>
-      )}
       
-      {showConfig && editable && (
+      
+      {showConfig &&   (
         <div className="mb-4 p-4 bg-gray-50 rounded-lg border">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
@@ -546,7 +683,15 @@ export default function ChartDataComponent({
 
       {chartData && (
         <div 
-          ref={containerRef}
+          ref={(el) => {
+            containerRef.current = el;
+            // 当两个 ref 都设置好后，检查容器尺寸
+            if (el && innerContainerRef.current) {
+              requestAnimationFrame(() => {
+                checkContainerReady();
+              });
+            }
+          }}
           className="bg-white p-4 rounded-lg shadow" 
           style={{ 
             display: 'flex', 
@@ -558,16 +703,39 @@ export default function ChartDataComponent({
             minHeight: isInMultiColumn ? '100%' : (localHeight || height),
           }}
         >
-          <div style={{ flex: 1, minHeight: 0, width: '100%', position: 'relative', overflow: 'hidden' }}>
-            {containerReady && (
+          <div 
+            ref={(el) => {
+              innerContainerRef.current = el;
+              // 当两个 ref 都设置好后，检查容器尺寸
+              if (el && containerRef.current) {
+                requestAnimationFrame(() => {
+                  checkContainerReady();
+                });
+              }
+            }}
+            style={{ flex: 1, minHeight: 200, width: '100%', position: 'relative', overflow: 'hidden' }}
+          >
+            {containerReady && containerRef.current && innerContainerRef.current && 
+             containerRef.current.clientHeight > 0 && containerRef.current.clientWidth > 0 &&
+             innerContainerRef.current.clientHeight > 0 && innerContainerRef.current.clientWidth > 0 ? (
               <ReactECharts 
                 option={chartOption} 
                 notMerge={true}
                 style={{ height: '100%', width: '100%', minHeight: '200px' }} 
               />
+            ) : (
+              <div style={{ padding: '20px', textAlign: 'center', color: '#999' }}>
+                等待容器准备...
+                <br />
+                <small>
+                  {containerRef.current?.clientHeight || 0} x {containerRef.current?.clientWidth || 0} 
+                  {' / '}
+                  {innerContainerRef.current?.clientHeight || 0} x {innerContainerRef.current?.clientWidth || 0}
+                </small>
+              </div>
             )}
           </div>
-          {editable && onHeightUpdate && (
+          { onHeightUpdate && (
             <div
               onMouseDown={(e) => {
                 e.preventDefault();

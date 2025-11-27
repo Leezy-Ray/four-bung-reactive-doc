@@ -20,9 +20,11 @@ import { ImageBlot } from '@/lib/quill/formats/image';
 import { registerQuillInstance, clearGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
 import CustomToolbarContainer from '@/components/CustomToolbarContainer';
 import SlashCommandTooltip from '@/components/SlashCommandTooltip';
+import LineStartButton from '@/components/LineStartButton';
 import ChartConfigDialog from '@/components/ChartConfigDialog';
 import MultiColumnConfigDialog from '@/components/MultiColumnConfigDialog';
 import FileUploadDialog from '@/components/FileUploadDialog';
+import TableOfContents from '@/components/TableOfContents';
 
 // 条件导入：只在客户端导入 Quill 相关模块
 let Quill: any = null;
@@ -60,6 +62,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
     const [showChartDialog, setShowChartDialog] = useState(false);
     const [showMultiColumnDialog, setShowMultiColumnDialog] = useState(false);
     const [showFileUploadDialog, setShowFileUploadDialog] = useState(false);
+    const [isTocExpanded, setIsTocExpanded] = useState(true);
     const [multiColumnEditConfig, setMultiColumnEditConfig] = useState<{
       columns: number;
       rows: number;
@@ -161,13 +164,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             theme: 'snow',
             modules: {
               cursors: true,
-              toolbar: [
-                ['bold', 'italic', 'underline', 'strike'],
-                [{ 'header': [1, 2, 3, 4, 5, 6, false] }],
-                [{ 'list': 'ordered'}, { 'list': 'bullet' }, { 'list': 'check' }],
-                [{ 'color': [] }, { 'background': [] }],
-                ['image'],
-              ],
+              toolbar: false, // 隐藏工具栏
               history: {
                 // Local undo shouldn't undo changes from remote users
                 userOnly: true,
@@ -326,15 +323,10 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
       };
     }, [quillReady]);
 
-    // 获取 Quill 实例的函数
-    const getQuill = useCallback(() => {
-      return quillRef.current;
-    }, []);
-
     // 暴露 API
     useImperativeHandle(ref, () => ({
       getContent: (): ContentDelta => {
-        const quill = getQuill();
+        const quill = quillRef.current;
         if (!quill) return { ops: [{ insert: '\n' }] };
         
         const delta = quill.getContents();
@@ -351,7 +343,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
         };
       },
       setContent: (content: ContentDelta | string) => {
-        const quill = getQuill();
+        const quill = quillRef.current;
         if (!quill) return;
         
         if (typeof content === 'string') {
@@ -361,24 +353,35 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
         }
       },
       getHTML: () => {
-        const quill = getQuill();
+        const quill = quillRef.current;
         return quill?.root.innerHTML || '';
       },
-      getQuill,
+      getQuill: () => quillRef.current,
     }));
 
     return (
-      <div style={{ position: 'relative', height: '100%', display: 'flex', flexDirection: 'column' }}>
-        {/* Quill 编辑器容器 */}
-        <div ref={editorRef} style={{ height: '100%', minHeight: 0, flex: 1 }} />
+      <div style={{ position: 'relative', height: '100%', display: 'flex', flexDirection: 'row' }}>
+        {/* 编辑器主体区域 */}
+        <div style={{ position: 'relative', height: '100%', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+          {/* Quill 编辑器容器 */}
+          <div ref={editorRef} style={{ height: '100%', minHeight: 0, flex: 1 }} />
 
         {quillReady && quillRef.current && (
           <>
             {/* 自定义工具栏 */}
-            <CustomToolbarContainer quillInstance={quillRef.current} />
+            {/* {console.log('quillRef.current', quillRef.current)} */}
+            {/* <CustomToolbarContainer quillInstance={quillRef.current} /> */}
 
             {/* Slash 命令 Tooltip */}
             <SlashCommandTooltip
+              quillInstance={quillRef.current}
+              onShowChartDialog={() => setShowChartDialog(true)}
+              onShowMultiColumnDialog={() => setShowMultiColumnDialog(true)}
+              onShowFileUploadDialog={() => setShowFileUploadDialog(true)}
+            />
+
+            {/* 行首 '+' 按钮 */}
+            <LineStartButton
               quillInstance={quillRef.current}
               onShowChartDialog={() => setShowChartDialog(true)}
               onShowMultiColumnDialog={() => setShowMultiColumnDialog(true)}
@@ -515,6 +518,40 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
               centerMode={true}
             />
           </>
+        )}
+        </div>
+
+        {/* 标题目录 */}
+        {quillReady && quillRef.current && (
+          <TableOfContents 
+            quillInstance={quillRef.current} 
+            isExpanded={isTocExpanded}
+            onToggleExpand={() => setIsTocExpanded(!isTocExpanded)}
+          />
+        )}
+
+        {/* 收起状态：浮动展开按钮 */}
+        {quillReady && quillRef.current && !isTocExpanded && (
+          <button
+            onClick={() => setIsTocExpanded(true)}
+            className="absolute right-1 top-1 z-50 p-1.5 bg-white border border-gray-300 rounded-lg shadow-lg hover:bg-gray-50 hover:shadow-xl transition-all flex items-center justify-center text-gray-600 hover:text-gray-900"
+            title="展开目录"
+            aria-label="展开目录"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
         )}
       </div>
     );

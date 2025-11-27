@@ -6,7 +6,7 @@
 
 import { db } from './queries';
 import { nodesUser, type NodesUser } from './schema';
-import { eq, and, isNull, sql, asc } from 'drizzle-orm';
+import { eq, and, isNull, sql, asc, gte, ne } from 'drizzle-orm';
 
 /**
  * 为用户创建默认的"我的文档"根目录
@@ -322,6 +322,17 @@ export async function renameFolder(
     })
     .where(eq(nodesUser.id, folderId));
 
+  // 同步更新关联的 documents_private 表的标题
+  if (folder[0].documentId) {
+    const { documentsPrivate } = await import('./schema');
+    await db.update(documentsPrivate)
+      .set({
+        title: newName,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(documentsPrivate.id, folder[0].documentId));
+  }
+
   // 更新所有子目录的路径（需要递归更新）
   if (oldPath) {
     // 获取所有子目录
@@ -352,11 +363,13 @@ export async function renameFolder(
  * @param folderId 要移动的目录ID
  * @param newParentId 新父目录ID（null 表示移动到根目录）
  * @param userId 用户ID（保留参数以保持接口一致性，但不进行权限检查）
+ * @param insertBeforeId 可选：插入到指定节点之前（用于在两个文档之间插入）
  */
 export async function moveFolder(
   folderId: number,
   newParentId: number | null,
-  userId: number
+  userId: number,
+  targetIndex?: number
 ) {
   // 使用事务确保移动操作的原子性
   await db.transaction(async (tx) => {
@@ -426,13 +439,53 @@ export async function moveFolder(
       newPathSegments = [folder[0].name];
     }
 
-    // 4. 更新目录的 parentId、level 和 path
+    // 3.5. 使用 targetIndex 方式重新分配排序顺序
+    const siblingsQuery = newParentId === null 
+      ? tx.select().from(nodesUser).where(and(isNull(nodesUser.parentId), eq(nodesUser.ownerId, userId)))
+      : tx.select().from(nodesUser).where(and(eq(nodesUser.parentId, newParentId), eq(nodesUser.ownerId, userId)));
+    
+    const allSiblings = await siblingsQuery.orderBy(asc(nodesUser.sortOrder));
+    // 排除当前节点（如果它已经在同级列表中）
+    const siblingsWithoutCurrent = allSiblings.filter(s => s.id !== folderId);
+
+    let newSortOrder = 0;
+    if (targetIndex !== undefined) {
+      // 在目标位置插入当前节点，然后重新分配所有节点的 sort_order（步长 10）
+      const finalSiblings = [...siblingsWithoutCurrent];
+      finalSiblings.splice(targetIndex, 0, folder[0]);
+      
+      // 重新分配所有节点的 sort_order（包括当前节点）
+      for (let i = 0; i < finalSiblings.length; i++) {
+        const sibling = finalSiblings[i];
+        const newSort = i * 10;
+        
+        if (sibling.id === folderId) {
+          // 当前节点，稍后一起更新
+          newSortOrder = newSort;
+        } else {
+          // 其他节点，立即更新
+          await tx
+            .update(nodesUser)
+            .set({
+              sortOrder: newSort,
+              updatedAt: sql`now()`,
+            })
+            .where(eq(nodesUser.id, sibling.id));
+        }
+      }
+    } else {
+      // 默认：添加到末尾
+      newSortOrder = siblingsWithoutCurrent.length * 10;
+    }
+
+    // 4. 更新目录的 parentId、level、path 和 sortOrder
     await tx.update(nodesUser)
       .set({
         parentId: newParentId,
         level: newLevel,
         path: newPath,
         pathSegments: newPathSegments,
+        sortOrder: newSortOrder,
         updatedAt: sql`now()`,
       })
       .where(eq(nodesUser.id, folderId));

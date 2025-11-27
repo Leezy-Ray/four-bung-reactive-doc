@@ -347,7 +347,7 @@ export async function PUT(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { id, title, parentId, content } = body;
+    const { id, title, parentId, content, targetIndex } = body;
     
     if (!id) {
       return NextResponse.json(
@@ -373,14 +373,23 @@ export async function PUT(request: NextRequest) {
     }
     
     // 更新节点标题
-    if (title !== undefined) {
+    if (title !== undefined && title !== node.title) {
       await updateNode(id, { title });
+      // 同步更新关联的 documents_public 表的标题
+      if (node.documentId) {
+        const { updateDocument } = await import('@/lib/db/queries');
+        await updateDocument(node.documentId, { title }, true); // isPublic = true (nodes 表关联公共文档)
+      }
     }
     
-    // 更新父节点（移动节点）
-    if (parentId !== undefined && parentId !== node.parentId) {
-      const newParent = parentId ? await getNodeById(parentId) : null;
-      if (parentId && !newParent) {
+    // 更新父节点（移动节点）或同级排序（targetIndex）
+    // 如果有 targetIndex，即使 parentId 没变，也需要更新 sort_order
+    if (targetIndex !== undefined || (parentId !== undefined && parentId !== node.parentId)) {
+      // 确定实际的 parentId（如果有 targetIndex 但 parentId 没变，使用当前的 parentId）
+      const actualParentId = parentId !== undefined ? (parentId || null) : node.parentId;
+      
+      const newParent = actualParentId ? await getNodeById(actualParentId) : null;
+      if (actualParentId && !newParent) {
         return NextResponse.json(
           { success: false, error: 'Parent node not found' },
           { status: 404 }
@@ -397,14 +406,10 @@ export async function PUT(request: NextRequest) {
         }
       }
       
-      const newLevel = newParent ? newParent.level + 1 : 1;
-      const maxSortOrder = await getMaxSortOrder(parentId || null);
-      
-      await updateNode(id, {
-        parentId: parentId || null,
-        level: newLevel,
-        sortOrder: maxSortOrder,
-      });
+      // 使用 moveNode 函数，支持 targetIndex
+      const { moveNode } = await import('@/lib/db/node-utils');
+      const userId = session.user.id as number;
+      await moveNode(id, actualParentId, userId, targetIndex);
     }
     
     // 更新文档内容（如果节点有关联的文档）

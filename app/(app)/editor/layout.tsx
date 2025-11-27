@@ -251,7 +251,7 @@ export default function EditorLayout({
             <div
               ref={sidebarRef}
               style={{ width: `${sidebarWidth}px`, minWidth: `${SIDEBAR_MIN_WIDTH}px` }}
-              className="relative flex-shrink-0 h-full"
+              className="relative flex-shrink-0 h-full overflow-x-hidden"
             >
               <EditorSidebar
                 isOpen={isSidebarOpen}
@@ -299,20 +299,41 @@ export default function EditorLayout({
           <main className="flex-1 overflow-auto p-4">
             <div className="h-full bg-white rounded-lg shadow p-4">
               {selectedItem ? (
-                <EditorProvider
-                  key={selectedItem.id}
-                  content={selectedItem.content}
-                  documentPath={selectedItem.title}
-                  documentId={selectedItem.documentId}
-                  onSave={handleSave}
-                >
-                  <EditorRefSync
-                    onRefReady={(ref) => {
-                      editorRefFromProvider.current = ref;
-                    }}
-                  />
-                  {children}
-                </EditorProvider>
+                // 检查权限：只有对于有 documentId 的文档才进行权限检查
+                selectedItem.documentId && documentPermission === 'none' ? (
+                  // 有 documentId 但无权限，显示无权限提示
+                  <div className="h-full flex items-center justify-center text-gray-500">
+                    <div className="text-center">
+                      <p className="text-4xl mb-4">🔒</p>
+                      <p className="text-xl font-semibold mb-2">无权限访问</p>
+                      <p className="text-gray-400">您没有权限查看此文档内容</p>
+                    </div>
+                  </div>
+                ) : selectedItem.documentId && documentPermission === null ? (
+                  // 有 documentId 但权限还在加载中
+                  <div className="h-full flex items-center justify-center text-gray-500">
+                    <div className="text-center">
+                      <p className="text-lg mb-2">⏳</p>
+                      <p>正在检查权限...</p>
+                    </div>
+                  </div>
+                ) : (
+                  // 有权限（edit 或 view），或者没有 documentId（不需要权限检查），显示编辑器
+                  <EditorProvider
+                    key={selectedItem.id}
+                    content={selectedItem.content}
+                    documentPath={selectedItem.title}
+                    documentId={selectedItem.documentId}
+                    onSave={handleSave}
+                  >
+                    <EditorRefSync
+                      onRefReady={(ref) => {
+                        editorRefFromProvider.current = ref;
+                      }}
+                    />
+                    {children}
+                  </EditorProvider>
+                )
               ) : (
                 <div className="h-full flex items-center justify-center text-gray-500">
                   <div className="text-center">

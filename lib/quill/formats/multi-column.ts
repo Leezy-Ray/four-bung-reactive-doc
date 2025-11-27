@@ -3,7 +3,7 @@ import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import Quill from 'quill';
 import MultiColumnLayout from '@/components/MultiColumnLayout';
-import { getGlobalQuillInstance, getQuillInstanceFromNode } from '@/lib/quill/utils/quill-instance';
+import { getGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
 
 // 获取 BlockEmbed 类
 const BlockEmbed = Quill.import('blots/block/embed') as any;
@@ -44,7 +44,104 @@ export class MultiColumnBlot extends BlockEmbed {
       // 根据 Parchment 文档，attach() 在 DOM 节点插入后调用，但此时可能还未完全挂载到 .ql-container
       setTimeout(() => {
         this.renderLayout();
+        this.setupClickHandler();
       }, 0);
+    }
+
+    setupClickHandler() {
+      const domNode = this.domNode as HTMLElement;
+      if (!domNode || !(domNode instanceof HTMLElement)) {
+        return;
+      }
+
+      // 添加点击事件监听器，阻止光标出现在blot所在的行
+      const handleClick = (e: MouseEvent) => {
+        // 获取Quill实例
+        const quill = this.cachedQuillInstance || getGlobalQuillInstance() 
+        if (!quill) {
+          return;
+        }
+
+        // 获取点击位置相对于blot的位置
+        const rect = domNode.getBoundingClientRect();
+        const clickX = e.clientX;
+        const clickY = e.clientY;
+
+        // 检查点击是否在MultiColumnLayout内部的可交互元素上
+        // 如果点击在单元格内部，可能是在操作内容，不处理
+        const target = e.target as HTMLElement;
+        // 检查是否点击在multi-column-mount内部（这是MultiColumnLayout的挂载点）
+        const mount = domNode.querySelector('.multi-column-mount');
+        if (mount && mount.contains(target)) {
+          // 如果点击在挂载点内部，可能是点击了单元格内容，不处理
+          // 但如果是点击在空白区域，应该处理
+          // 这里我们只处理点击在blot边缘区域的情况
+          
+          // 检查是否点击在边缘区域（左右各10px，上下各10px）
+          const edgeThreshold = 10;
+          const isOnEdge = 
+            clickX < rect.left + edgeThreshold ||
+            clickX > rect.right - edgeThreshold ||
+            clickY < rect.top + edgeThreshold ||
+            clickY > rect.bottom - edgeThreshold;
+          
+          // 如果不在边缘区域，不处理（让MultiColumnLayout处理）
+          if (!isOnEdge) {
+            return;
+          }
+        }
+
+        // 阻止默认行为，防止光标出现在blot所在的行
+        e.preventDefault();
+        e.stopPropagation();
+
+        // 找到这个blot在文档中的位置
+        const blot = (quill as any).scroll.find(domNode, true);
+        if (!blot) {
+          return;
+        }
+
+        // 获取blot的索引位置
+        const blotIndex = blot.offset((quill as any).scroll);
+
+        // 计算blot的中心位置
+        const blotCenterY = rect.top + rect.height / 2;
+
+        // 如果点击在上半部分，将光标放在上一行；否则放在下一行
+        let targetIndex: number;
+        if (clickY < blotCenterY) {
+          // 点击在上半部分，光标放在上一行（blot之前）
+          targetIndex = blotIndex;
+        } else {
+          // 点击在下半部分，光标放在下一行（blot之后）
+          // BlockEmbed占据一个位置，所以下一行是blotIndex + 1
+          targetIndex = blotIndex + 1;
+        }
+
+        // 确保索引有效
+        const docLength = quill.getLength();
+        if (targetIndex < 0) {
+          targetIndex = 0;
+        } else if (targetIndex > docLength) {
+          targetIndex = docLength;
+        }
+
+        // 设置光标位置
+        // 使用setTimeout确保在事件处理完成后设置光标
+        setTimeout(() => {
+          try {
+            quill.setSelection(targetIndex, 0, 'user');
+          } catch (error) {
+            console.warn('MultiColumnBlot: Failed to set selection', error);
+          }
+        }, 0);
+      };
+
+      // 使用capture阶段捕获事件，确保在其他处理之前处理
+      domNode.addEventListener('click', handleClick, true);
+      
+      // 保存事件处理器引用，以便在detach时清理
+      (domNode as any).__multiColumnBlotClickHandler = handleClick;
     }
     static create(value: MultiColumnValue) {
 
@@ -133,7 +230,7 @@ export class MultiColumnBlot extends BlockEmbed {
 
       // 如果全局实例不存在，尝试通过 DOM 查找（向后兼容）
       if (!quill) {
-        quill = getQuillInstanceFromNode(domNode);
+        quill = getGlobalQuillInstance()
       }
 
       // 如果找到了实例，缓存它
@@ -315,6 +412,13 @@ export class MultiColumnBlot extends BlockEmbed {
     }
 
     detach() {
+      // 清理点击事件监听器
+      const domNode = this.domNode as HTMLElement;
+      if (domNode && (domNode as any).__multiColumnBlotClickHandler) {
+        const handler = (domNode as any).__multiColumnBlotClickHandler;
+        domNode.removeEventListener('click', handler, true);
+        delete (domNode as any).__multiColumnBlotClickHandler;
+      }
 
       if (this.reactRoot) {
         const rootToUnmount = this.reactRoot;

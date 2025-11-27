@@ -37,47 +37,47 @@ export default function EditorPage() {
 
   
 
-  // 获取内容的函数（保存到数据库）
-  const handleSave = async () => {
-    if (!localEditorRef.current || typeof localEditorRef.current.getContent !== 'function') {
-      setNotification({
-        show: true,
-        success: false,
-        message: '编辑器未初始化，无法保存',
-      });
-      return;
-    }
+  // // 获取内容的函数（保存到数据库）
+  // const handleSave = async () => {
+  //   if (!localEditorRef.current || typeof localEditorRef.current.getContent !== 'function') {
+  //     setNotification({
+  //       show: true,
+  //       success: false,
+  //       message: '编辑器未初始化，无法保存',
+  //     });
+  //     return;
+  //   }
 
-    if (!onSave) {
-      setNotification({
-        show: true,
-        success: false,
-        message: '保存回调未配置',
-      });
-      return;
-    }
+  //   if (!onSave) {
+  //     setNotification({
+  //       show: true,
+  //       success: false,
+  //       message: '保存回调未配置',
+  //     });
+  //     return;
+  //   }
 
-    try {
-      const currentContent: ContentDelta = localEditorRef.current.getContent();
+  //   try {
+  //     const currentContent: ContentDelta = localEditorRef.current.getContent();
       
-      // 调用 onSave，它现在是异步的并会保存到数据库
-      await onSave(currentContent);
+  //     // 调用 onSave，它现在是异步的并会保存到数据库
+  //     await onSave(currentContent);
       
-      // 显示成功通知
-      setNotification({
-        show: true,
-        success: true,
-        message: `文档已成功保存到数据库\n路径：${documentPath || '未命名文档'}`,
-      });
-    } catch (error: any) {
-      // 显示失败通知
-      setNotification({
-        show: true,
-        success: false,
-        message: `保存失败：${error?.message || '未知错误'}\n请检查网络连接或联系管理员`,
-      });
-    }
-  };
+  //     // 显示成功通知
+  //     setNotification({
+  //       show: true,
+  //       success: true,
+  //       message: `文档已成功保存到数据库\n路径：${documentPath || '未命名文档'}`,
+  //     });
+  //   } catch (error: any) {
+  //     // 显示失败通知
+  //     setNotification({
+  //       show: true,
+  //       success: false,
+  //       message: `保存失败：${error?.message || '未知错误'}\n请检查网络连接或联系管理员`,
+  //     });
+  //   }
+  // };
 
   // 处理文件上传
   const handleFileUpload = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
@@ -142,7 +142,7 @@ export default function EditorPage() {
         onClose={() => setNotification({ ...notification, show: false })}
       />
       <div style={{ height: '100%', minHeight: '400px' }} className="h-full flex flex-col">
-      <div className="flex-1 border rounded-lg overflow-hidden">
+      <div className="flex-1 rounded-lg overflow-hidden">
         <RichTextEditor 
           ref={(element) => {
             if (element) {
@@ -165,12 +165,12 @@ export default function EditorPage() {
           style={{ display: 'none' }}
         />
 
-        <button 
+        {/* <button 
           onClick={handleSave}
           className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md text-sm cursor-pointer transition-colors"
         >
           保存文档
-        </button>
+        </button> */}
       
       </div>
     </div>
