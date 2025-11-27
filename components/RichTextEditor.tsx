@@ -36,7 +36,7 @@ const generateUserColor = (userId: number | string): string => {
  */
 const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
   ({ content }, ref) => {
-    const { documentId, onSave } = useEditor();
+    const { documentId, onSave, readonly } = useEditor();
     const { data: session } = useSession();
     const [yText, setYText] = useState<Y.Text>();
     const [isReady, setIsReady] = useState(false);
@@ -88,8 +88,8 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       if (typeof window === 'undefined') return;
 
       const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-        // 在页面卸载前尝试保存
-        if (providerRef.current && onSave && quillEditorRef.current) {
+        // 在页面卸载前尝试保存（只读模式下不保存）
+        if (providerRef.current && onSave && quillEditorRef.current && !readonly) {
           try {
             const provider = providerRef.current;
             if (provider.awareness) {
@@ -125,8 +125,8 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       // 监听页面可见性变化（更好的方式）
       const handleVisibilityChange = () => {
         if (document.visibilityState === 'hidden') {
-          // 页面被隐藏（可能是切换标签页或关闭）
-          if (providerRef.current && onSave && quillEditorRef.current) {
+          // 页面被隐藏（可能是切换标签页或关闭）（只读模式下不保存）
+          if (providerRef.current && onSave && quillEditorRef.current && !readonly) {
             try {
               const provider = providerRef.current;
               if (provider.awareness) {
@@ -266,8 +266,13 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         }
         
         // 设置事件监听器等
-        // 监听断开连接事件，自动保存内容
+        // 监听断开连接事件，自动保存内容（只读模式下不保存）
         const handleDisconnect = async () => {
+          // 只读模式下不保存
+          if (readonly) {
+            return;
+          }
+          
           // 防止重复保存
           if (hasSavedOnDisconnectRef.current) {
             return;
@@ -412,8 +417,8 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         // 标记组件已卸载，防止后续操作
         isMountedRef.current = false;
         
-        // 在断开连接前尝试保存（如果是最后一个用户）
-        if (providerRef.current && onSave && quillEditorRef.current) {
+        // 在断开连接前尝试保存（如果是最后一个用户）（只读模式下不保存）
+        if (providerRef.current && onSave && quillEditorRef.current && !readonly) {
           try {
             const provider = providerRef.current;
             if (provider.awareness) {
@@ -551,7 +556,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         setYText(undefined);
         setIsReady(false);
       };
-    }, [documentId, session]);
+    }, [documentId, session, readonly]);
 
     if (!yText || !isReady) {
       return (
@@ -571,7 +576,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       }
     };
 
-    return <QuillEditor ref={handleQuillEditorRef} yText={yText} provider={providerRef.current!} initialContent={content} />;
+    return <QuillEditor ref={handleQuillEditorRef} yText={yText} provider={providerRef.current!} initialContent={content} readonly={readonly || false} />;
   }
 );
 

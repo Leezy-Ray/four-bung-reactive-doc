@@ -122,6 +122,12 @@ export default function EditorLayout({
         throw new Error('没有选中的文档');
       }
 
+      // 检查权限：如果是查看权限，不允许保存
+      if (selectedItem.documentId && documentPermission === 'view') {
+        console.warn('只有查看权限，不允许保存');
+        return; // 静默返回，不抛出错误
+      }
+
       const isEmpty = isContentEmpty(content);
       const previousIsEmpty = isContentEmpty(selectedItem.content);
 
@@ -188,7 +194,7 @@ export default function EditorLayout({
         }
       }
     },
-    [selectedItem, setTocItems, setUserItems, tocItems]
+    [selectedItem, setTocItems, setUserItems, tocItems, documentPermission]
   );
 
   // 处理拖拽开始
@@ -325,6 +331,7 @@ export default function EditorLayout({
                     documentPath={selectedItem.title}
                     documentId={selectedItem.documentId}
                     onSave={handleSave}
+                    readonly={selectedItem.documentId ? documentPermission === 'view' : false}
                   >
                     <EditorRefSync
                       onRefReady={(ref) => {

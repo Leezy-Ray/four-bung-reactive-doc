@@ -42,6 +42,8 @@ interface QuillEditorProps {
   provider: any; // WebsocketProvider 类型，但避免导入以避免类型问题
   /** 初始内容 */
   initialContent?: ContentDelta | null;
+  /** 是否只读 */
+  readonly?: boolean;
 }
 
 export type QuillEditorHandle = {
@@ -52,7 +54,7 @@ export type QuillEditorHandle = {
 };
 
 const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
-  ({ yText, provider, initialContent }, ref) => {
+  ({ yText, provider, initialContent, readonly = false }, ref) => {
     const { data: session } = useSession();
     const editorRef = useRef<HTMLDivElement>(null);
     const toolbarRef = useRef<HTMLElement | null>(null);
@@ -171,6 +173,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
               },
             },
             placeholder: 'Start typing here…',
+            readOnly: readonly, // 根据权限设置只读模式
           });
 
           quillRef.current = quill;
@@ -300,7 +303,14 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
         clearGlobalQuillInstance(); // 清除全局 Quill 实例
         setQuillReady(false);
       };
-    }, [yText, provider, initialContent]);
+    }, [yText, provider, initialContent, readonly]);
+    
+    // 当readonly状态变化时，更新Quill的只读状态
+    useEffect(() => {
+      if (quillRef.current) {
+        quillRef.current.enable(!readonly);
+      }
+    }, [readonly]);
 
     // 监听自定义事件（用于工具栏按钮触发对话框）
     useEffect(() => {
