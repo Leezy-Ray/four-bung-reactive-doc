@@ -22,9 +22,7 @@
     "db:create-admin": "bun run lib/db/create-admin.ts",
     "db:create-users": "bun run lib/db/create-users.ts",
     "db:init-folders": "bun run lib/db/init-user-folders.ts",
-    "db:fix-orphaned": "bun run lib/db/fix-orphaned-documents.ts",
-    "db:fix-nodes-user-root": "bun run lib/db/fix-nodes-user-root-documents.ts",
-    "db:sync-titles": "bun run lib/db/sync-document-titles.ts"
+    "db:fix-orphaned": "bun run lib/db/fix-orphaned-documents.ts"
   },
   "dependencies": {
     "@types/lodash": "^4.17.20",

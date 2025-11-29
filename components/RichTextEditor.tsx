@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, forwardRef, useRef } from 'react';
+import { useEffect, useState, forwardRef, useRef, useImperativeHandle } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { useSession } from 'next-auth/react';
@@ -8,7 +8,10 @@ import { useEditor } from '@/app/(app)/editor/context';
 import QuillEditor, { type QuillEditorHandle } from './QuillEditor';
 import type { ContentDelta } from '@/types/content';
 
-export type RichTextEditorHandle = QuillEditorHandle;
+export interface RichTextEditorHandle extends QuillEditorHandle {
+  /** 保存当前内容并断开 WebSocket 连接 */
+  saveAndDisconnect: () => Promise<void>;
+}
 
 interface RichTextEditorProps {
   /** 初始内容，用于渲染编辑器内容 */
@@ -55,6 +58,11 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       let wsHost = process.env.NEXT_PUBLIC_WS_HOST;
       let wsPort = process.env.NEXT_PUBLIC_WS_PORT;
       
+      // 调试日志（仅在开发环境）
+      if (process.env.NODE_ENV === 'development') {
+        // WebSocket environment variables logged in development
+      }
+      
       // 如果环境变量不存在或格式错误，使用默认值
       if (!wsHost || wsHost.trim() === '') {
         wsHost = 'localhost';
@@ -76,10 +84,27 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         wsPort = temp;
       }
       
-      const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      // 确定协议：如果端口是 443 或当前页面是 HTTPS，使用 wss://，否则使用 ws://
+      const portNum = parseInt(wsPort, 10);
+      const isSecurePort = portNum === 443;
+      const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+      const protocol = (isSecurePort || isHttps) ? 'wss:' : 'ws:';
       
-      // 直接使用配置的 host 和 port
-      const url = `${protocol}//${wsHost}:${wsPort}`;
+      // 如果是标准端口（443 for wss, 80 for ws），可以省略端口号
+      let url: string;
+      if (isSecurePort && protocol === 'wss:') {
+        url = `${protocol}//${wsHost}`;
+      } else if (portNum === 80 && protocol === 'ws:') {
+        url = `${protocol}//${wsHost}`;
+      } else {
+        url = `${protocol}//${wsHost}:${wsPort}`;
+      }
+      
+      // 调试日志（仅在开发环境）
+      if (process.env.NODE_ENV === 'development') {
+        // WebSocket URL generated in development
+      }
+      
       return url;
     };
 
@@ -123,9 +148,17 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       };
 
       // 监听页面可见性变化（更好的方式）
+      // 注意：切换浏览器 tabs 时也会触发这个事件，但此时不应该保存
+      // 因为切换文档时会主动调用 saveAndDisconnect
       const handleVisibilityChange = () => {
         if (document.visibilityState === 'hidden') {
           // 页面被隐藏（可能是切换标签页或关闭）（只读模式下不保存）
+          // 检查是否正在切换文档（通过检查 provider 是否正在清理）
+          if (providerRef.current && (providerRef.current as any)._isCleaningUp) {
+            // 如果正在清理，说明正在切换文档，不在这里保存
+            return;
+          }
+          
           if (providerRef.current && onSave && quillEditorRef.current && !readonly) {
             try {
               const provider = providerRef.current;
@@ -153,6 +186,9 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
               console.error('页面隐藏时获取内容失败:', error);
             }
           }
+        } else if (document.visibilityState === 'visible') {
+          // 页面重新可见时，重置保存标记
+          hasSavedOnDisconnectRef.current = false;
         }
       };
 
@@ -166,8 +202,14 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
     }, [onSave, documentId]);
 
     // 初始化 YJS 文档和 WebSocket Provider
+    // 关键修复：当 documentId 变化时，先断开旧的连接，再创建新的
     useEffect(() => {
-      if (!documentId) return;
+      if (!documentId) {
+        // 如果没有 documentId，清空状态
+        setYText(undefined);
+        setIsReady(false);
+        return;
+      }
 
       // 确保只在客户端执行
       if (typeof window === 'undefined') {
@@ -180,26 +222,88 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       // 标记组件已挂载
       isMountedRef.current = true;
 
-      // 创建 Y.Doc
-      const ydoc = new Y.Doc();
-      const ytext = ydoc.getText('quill');
-      ydocRef.current = ydoc;
+      // 关键修复：如果已有旧的 provider，先断开并清理
+      const cleanupOldProvider = async () => {
+        if (providerRef.current) {
+          const oldProvider = providerRef.current;
+          const oldDoc = ydocRef.current;
+          
+          
+          // 保存旧文档的内容（如果有）
+          if (quillEditorRef.current && onSave && !readonly && oldDoc) {
+            try {
+              const oldYText = oldDoc.getText('quill');
+              const oldContent = quillEditorRef.current.getContent();
+              // 只有在内容不为空时才保存
+              if (oldContent && oldContent.ops && oldContent.ops.length > 0) {
+                const isEmpty = oldContent.ops.every((op: any) => 
+                  !op.insert || (typeof op.insert === 'string' && op.insert.trim() === '')
+                );
+                if (!isEmpty) {
+                  await onSave(oldContent);
+                }
+              }
+            } catch (error) {
+              console.error(`[WEBSOCKET] 保存旧文档内容失败:`, error);
+            }
+          }
+          
+          // 断开并销毁旧的 provider
+          try {
+            (oldProvider as any)._isCleaningUp = true;
+            if (oldProvider.ws && oldProvider.ws.readyState === WebSocket.OPEN) {
+              oldProvider.disconnect();
+            }
+            oldProvider.destroy();
+          } catch (e) {
+            console.warn(`[WEBSOCKET] 清理旧 provider 时出错:`, e);
+          }
+          providerRef.current = null;
+          
+          // 销毁旧的 Y.Doc
+          if (oldDoc) {
+            try {
+              oldDoc.destroy();
+            } catch (e) {
+              console.warn(`[WEBSOCKET] 清理旧 Y.Doc 时出错:`, e);
+            }
+            ydocRef.current = null;
+          }
+          
+        }
+      };
 
-      // 创建 WebSocket Provider
-      const wsUrl = getWebSocketUrl();
-      const roomName = `document-${documentId}`;
+      // 先清理旧的，然后创建新的
+      cleanupOldProvider().then(() => {
+        // 再次检查组件是否仍然挂载
+        if (!isMountedRef.current) {
+          return;
+        }
+        
+        // 创建新的 Y.Doc
+        const ydoc = new Y.Doc();
+        const ytext = ydoc.getText('quill');
+        ydocRef.current = ydoc;
+        
+        // 创建 WebSocket Provider
+        const wsUrl = getWebSocketUrl();
+        const roomName = `document-${documentId}`;
       
-      // 验证 URL 格式
-      try {
-        new URL(wsUrl); // 验证 URL 格式
-      } catch (e) {
-        console.error('Invalid WebSocket URL:', wsUrl, e);
-        return; // 如果 URL 无效，提前返回
-      }
-      
-      // 使用 setTimeout 延迟创建 provider，避免 React Strict Mode 导致的立即卸载问题
-      // 这给 React 时间稳定，减少不必要的连接尝试
-      const timeoutId = setTimeout(() => {
+        const timestamp = new Date().toISOString();
+        const logPrefix = `[WEBSOCKET] [${timestamp}]`;
+        
+        
+        // 验证 URL 格式
+        try {
+          new URL(wsUrl); // 验证 URL 格式
+        } catch (e) {
+          console.error(`${logPrefix} 错误: WebSocket URL 无效:`, wsUrl, e);
+          return; // 如果 URL 无效，提前返回
+        }
+        
+        // 使用 setTimeout 延迟创建 provider，避免 React Strict Mode 导致的立即卸载问题
+        // 这给 React 时间稳定，减少不必要的连接尝试
+        const timeoutId = setTimeout(() => {
         // 再次检查组件是否仍然挂载
         if (!isMountedRef.current) {
           // 如果组件已卸载，清理 Y.Doc 并返回
@@ -234,6 +338,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         
         try {
           provider = new WebsocketProvider(wsUrl, roomName, ydoc);
+          
           // 再次检查组件是否仍然挂载
           if (!isMountedRef.current) {
             // 如果组件在创建 provider 后立即卸载，标记为清理中并立即销毁
@@ -268,6 +373,9 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         // 设置事件监听器等
         // 监听断开连接事件，自动保存内容（只读模式下不保存）
         const handleDisconnect = async () => {
+          const disconnectTimestamp = new Date().toISOString();
+          const disconnectLogPrefix = `[WEBSOCKET_DISCONNECT] [${disconnectTimestamp}]`;
+          
           // 只读模式下不保存
           if (readonly) {
             return;
@@ -291,18 +399,19 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
                 // 从 QuillEditor 获取内容
                 if (quillEditorRef.current && onSave) {
                   const currentContent = quillEditorRef.current.getContent();
+                  
                   hasSavedOnDisconnectRef.current = true;
                   
                   // 异步保存，不阻塞断开连接
                   const saveResult = onSave(currentContent);
                   if (saveResult && typeof saveResult.catch === 'function') {
                     saveResult.catch((error: any) => {
-                      console.error('自动保存失败（断开连接时）:', error);
+                      console.error('保存失败:', error);
                     });
                   }
                 }
               } catch (error) {
-                console.error('获取内容失败（断开连接时）:', error);
+                console.error('获取内容失败:', error);
               }
             }
           }
@@ -310,9 +419,12 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
 
         // 监听连接状态
         const handleStatus = (event: { status: string }) => {
+          console.log(`${logPrefix} WebSocket 状态变化:`, event.status);
           if (event.status === 'connected') {
+            console.log(`${logPrefix} ✅ WebSocket 已连接`);
             setIsReady(true);
           } else if (event.status === 'disconnected') {
+            console.log(`${logPrefix} ❌ WebSocket 已断开`);
             setIsReady(false);
             // 断开连接时尝试保存
             handleDisconnect();
@@ -321,7 +433,9 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
 
         // 监听同步状态
         const handleSync = (isSynced: boolean) => {
+          console.log(`${logPrefix} WebSocket 同步状态:`, isSynced ? '已同步' : '未同步');
           if (isSynced) {
+            console.log(`${logPrefix} ✅ WebSocket 同步完成`);
             setIsReady(true);
           }
         };
@@ -369,7 +483,6 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           
           // 可以在这里添加日志或其他逻辑
           if (process.env.NODE_ENV === 'development') {
-            console.log(`在线用户数: ${states.size}, 其他用户数: ${otherUsers.length}`);
           }
         };
 
@@ -404,15 +517,25 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         // 将 cleanup 函数保存到 ref 中，以便在清理函数中使用
         (providerRef.current as any)._cleanup = cleanup;
         
-        // 保存 awareness 和 disconnect 处理函数，以便清理时使用
-        (providerRef.current as any)._handleAwarenessChange = handleAwarenessChange;
-        (providerRef.current as any)._handleDisconnect = handleDisconnect;
-      }, 0); // 使用 0ms 延迟，让 React 完成当前渲染周期
+          // 保存 awareness 和 disconnect 处理函数，以便清理时使用
+          (providerRef.current as any)._handleAwarenessChange = handleAwarenessChange;
+          (providerRef.current as any)._handleDisconnect = handleDisconnect;
+        }, 0); // 使用 0ms 延迟，让 React 完成当前渲染周期
+        
+        // 保存 timeoutId 以便清理
+        (window as any)._websocketTimeoutId = timeoutId;
+      }).catch((error) => {
+        console.error(`[WEBSOCKET] 清理旧连接时出错:`, error);
+      });
       
       // 清理函数
       return () => {
         // 清除 timeout（如果组件在 timeout 执行前卸载）
-        clearTimeout(timeoutId);
+        const timeoutId = (window as any)._websocketTimeoutId;
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          delete (window as any)._websocketTimeoutId;
+        }
         
         // 标记组件已卸载，防止后续操作
         isMountedRef.current = false;
@@ -558,6 +681,85 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       };
     }, [documentId, session, readonly]);
 
+    // 暴露方法给外部使用（必须在条件返回之前，确保 Hooks 顺序一致）
+    useImperativeHandle(ref, () => {
+      const baseHandle = quillEditorRef.current;
+      return {
+        ...baseHandle,
+        // 保存当前内容并断开 WebSocket 连接
+        saveAndDisconnect: async () => {
+          const timestamp = new Date().toISOString();
+          const logPrefix = `[SAVE_AND_DISCONNECT] [${timestamp}]`;
+          
+          // 1. 先保存当前内容到数据库
+          if (quillEditorRef.current && onSave && !readonly) {
+            try {
+              const currentContent = quillEditorRef.current.getContent();
+              
+              // 标记已经保存，防止 handleDisconnect 重复保存
+              hasSavedOnDisconnectRef.current = true;
+              
+              await onSave(currentContent);
+            } catch (error) {
+              console.error('保存内容失败:', error);
+              // 如果保存失败，重置标记，允许 handleDisconnect 重试
+              hasSavedOnDisconnectRef.current = false;
+            }
+          }
+          
+          // 2. 断开 WebSocket 连接
+          if (providerRef.current) {
+            try {
+              const provider = providerRef.current;
+              
+              // 标记正在清理
+              (provider as any)._isCleaningUp = true;
+              
+              // 断开连接
+              try {
+                // @ts-ignore
+                const ws = provider.ws;
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                  provider.disconnect();
+                }
+              } catch (e) {
+                // 忽略断开连接错误
+              }
+              
+              // 销毁 provider
+              try {
+                provider.destroy();
+              } catch (e) {
+                // 忽略销毁错误
+              }
+              
+              providerRef.current = null;
+            } catch (error) {
+              console.error('断开 WebSocket 连接失败:', error);
+            }
+          }
+          
+          // 3. 清理 Y.Doc
+          if (ydocRef.current) {
+            try {
+              ydocRef.current.destroy();
+            } catch (e) {
+              // 忽略清理错误
+            }
+            ydocRef.current = null;
+          }
+          
+          // 4. 不要在这里重置状态，让 React 的清理函数来处理
+          // 重置状态会导致组件重新渲染，可能会触发 documentId 的 useEffect
+          // setYText(undefined);
+          // setIsReady(false);
+          
+          // 5. 等待一小段时间，确保连接完全断开
+          await new Promise(resolve => setTimeout(resolve, 100));
+        },
+      } as RichTextEditorHandle;
+    }, [onSave, readonly]);
+
     if (!yText || !isReady) {
       return (
         <div className="flex items-center justify-center h-full min-h-[400px]">
@@ -569,11 +771,6 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
     // 同步 ref：将 QuillEditor 的 ref 同时传递给外部 ref 和内部 ref
     const handleQuillEditorRef = (instance: QuillEditorHandle | null) => {
       quillEditorRef.current = instance;
-      if (typeof ref === 'function') {
-        ref(instance);
-      } else if (ref) {
-        ref.current = instance;
-      }
     };
 
     return <QuillEditor ref={handleQuillEditorRef} yText={yText} provider={providerRef.current!} initialContent={content} readonly={readonly || false} />;

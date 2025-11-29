@@ -46,6 +46,15 @@ export async function GET(
       );
     }
     
+    // 添加调试日志
+    const contentStr = node.document?.content ? JSON.stringify(node.document.content) : 'null';
+    console.log(`[API_NODES_GET] [${new Date().toISOString()}] ========== 返回节点数据 ==========`);
+    console.log(`[API_NODES_GET] 节点ID: ${nodeId}`);
+    console.log(`[API_NODES_GET] 文档ID: ${node.documentId}`);
+    console.log(`[API_NODES_GET] 文档内容长度: ${contentStr.length}`);
+    console.log(`[API_NODES_GET] 文档内容预览: ${contentStr.substring(0, 300)}`);
+    console.log(`[API_NODES_GET] 文档内容完整:`, node.document?.content);
+    
     return NextResponse.json({ success: true, data: node });
   } catch (error) {
     console.error('Error fetching node:', error);

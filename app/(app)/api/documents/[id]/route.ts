@@ -64,6 +64,15 @@ export async function GET(
       }
     }
     
+    // 添加调试日志
+    const docContentStr = docResult.data[0].content ? JSON.stringify(docResult.data[0].content) : 'null';
+    const getLogPrefix = `[API_DOCUMENTS_GET] [${new Date().toISOString()}]`;
+    console.log(`${getLogPrefix} ========== 返回文档数据 ==========`);
+    console.log(`${getLogPrefix} 文档ID: ${documentId}`);
+    console.log(`${getLogPrefix} 文档内容长度: ${docContentStr.length}`);
+    console.log(`${getLogPrefix} 文档内容预览: ${docContentStr.substring(0, 300)}`);
+    console.log(`${getLogPrefix} 文档内容完整:`, docResult.data[0].content);
+    
     return NextResponse.json({ success: true, data: docResult.data[0] });
   } catch (error) {
     console.error('Error fetching document:', error);
@@ -134,14 +143,45 @@ export async function PUT(
     const body = await request.json();
     const { content } = body;
     
+    const timestamp = new Date().toISOString();
+    const logPrefix = `[DB_UPDATE] [${timestamp}]`;
+    const contentStr = JSON.stringify(content);
+    
+    console.log(`${logPrefix} ========== 数据库更新文档 ==========`);
+    console.log(`${logPrefix} 文档ID: ${documentId}`);
+    console.log(`${logPrefix} 内容长度: ${contentStr.length}`);
+    console.log(`${logPrefix} 内容预览:`, contentStr.substring(0, 200));
+    
     if (!content) {
+      console.error(`${logPrefix} 错误: 内容为空`);
       return NextResponse.json(
         { success: false, error: 'Content is required' },
         { status: 400 }
       );
     }
     
+    // 先获取当前文档内容，用于对比
+    const currentDocResult = await getDocumentById(documentId);
+    if (currentDocResult.data.length > 0) {
+      const currentContent = currentDocResult.data[0].content;
+      const currentContentStr = JSON.stringify(currentContent);
+      console.log(`${logPrefix} 当前数据库内容长度: ${currentContentStr.length}`);
+      console.log(`${logPrefix} 当前数据库内容预览:`, currentContentStr.substring(0, 200));
+      
+      if (currentContentStr === contentStr) {
+        console.log(`${logPrefix} 内容相同，跳过更新`);
+      } else {
+        console.log(`${logPrefix} 内容不同，执行更新`);
+      }
+    }
+    
     const updated = await updateDocument(documentId, { content }); // isPublic 会自动检测
+    
+    const updatedContentStr = JSON.stringify(updated[0].content);
+    console.log(`${logPrefix} 更新后内容长度: ${updatedContentStr.length}`);
+    console.log(`${logPrefix} 更新后内容预览:`, updatedContentStr.substring(0, 200));
+    console.log(`${logPrefix} 更新后内容完整:`, updated[0].content);
+    console.log(`${logPrefix} ========== 数据库更新完成 ==========`);
     
     return NextResponse.json({ success: true, data: updated[0] });
   } catch (error) {

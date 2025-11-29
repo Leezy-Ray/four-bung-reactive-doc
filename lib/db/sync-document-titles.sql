@@ -56,3 +56,6 @@ BEGIN
   RAISE NOTICE '私有文档已同步: %', private_synced_count;
 END $$;
 
+
+
+

@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import dynamic from 'next/dynamic';
 import ReactECharts from 'echarts-for-react'; 
 // 动态导入 ECharts 组件，确保只在客户端渲染
 

@@ -52,11 +52,21 @@ export function TocItemComponent({
   const dragOffsetRef = useRef<{ x: number; y: number } | null>(null);
   const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const isDraggingRef = useRef(false);
+  const clickHandledRef = useRef(false); // 标记点击是否已被处理，防止重复调用
   
   // 保持 dragStateRef 与 dragState 同步
   useEffect(() => {
     dragStateRef.current = dragState;
   }, [dragState]);
+  
+  // 组件卸载时恢复文本选择
+  useEffect(() => {
+    return () => {
+      document.body.style.userSelect = '';
+      document.body.style.webkitUserSelect = '';
+      document.body.style.msUserSelect = '';
+    };
+  }, []);
   
   // 允许私有文档和公共文档拖拽
   const isPrivate = item.isPublic !== true;
@@ -102,6 +112,9 @@ export function TocItemComponent({
       return; // 只处理左键
     }
     
+    // 重置点击处理标记
+    clickHandledRef.current = false;
+    
     // 记录鼠标按下位置，用于区分点击和拖拽
     mouseDownPosRef.current = {
       x: e.clientX,
@@ -139,6 +152,12 @@ export function TocItemComponent({
         // 移动距离足够，开始拖拽
         isDraggingRef.current = true;
         e.preventDefault();
+        e.stopPropagation(); // 阻止事件冒泡，避免触发点击
+        
+        // 禁用文本选择，防止拖拽时选中文本
+        document.body.style.userSelect = 'none';
+        document.body.style.webkitUserSelect = 'none';
+        document.body.style.msUserSelect = 'none';
         
         startDrag(item, offset);
         
@@ -151,6 +170,18 @@ export function TocItemComponent({
       // 如果已经开始拖拽，继续处理拖拽逻辑
       if (!isDraggingRef.current) {
         return;
+      }
+      
+      // 如果正在拖拽，阻止默认行为和事件冒泡
+      e.preventDefault();
+      e.stopPropagation();
+      
+      // 防止文本选择
+      if (window.getSelection) {
+        const selection = window.getSelection();
+        if (selection) {
+          selection.removeAllRanges();
+        }
       }
       // 使用 ref 访问最新的状态
       const currentDragState = dragStateRef.current;
@@ -251,18 +282,38 @@ export function TocItemComponent({
     };
     
     const handleMouseUp = (e: MouseEvent) => {
+      // 清理事件监听器
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+      
+      // 恢复文本选择
+      document.body.style.userSelect = '';
+      document.body.style.webkitUserSelect = '';
+      document.body.style.msUserSelect = '';
+      
       // 如果只是点击（没有拖拽），触发点击事件
       if (!isDraggingRef.current) {
         // 清理引用
         mouseDownPosRef.current = null;
-        document.removeEventListener('mousemove', handleMouseMove);
-        document.removeEventListener('mouseup', handleMouseUp);
+        // 标记点击已被处理，防止 onClick 事件再次触发
+        clickHandledRef.current = true;
+        // 阻止事件冒泡，避免触发其他点击事件
+        e.stopPropagation();
+        e.preventDefault();
         // 直接调用点击处理函数
         if (!isEditing) {
           onItemClick(item);
         }
+        // 延迟重置标记，确保 onClick 事件不会触发
+        setTimeout(() => {
+          clickHandledRef.current = false;
+        }, 100);
         return;
       }
+      
+      // 如果正在拖拽，阻止点击事件
+      e.preventDefault();
+      e.stopPropagation();
       
       // 执行放置操作 - 使用最新的状态
       const finalDragState = dragStateRef.current;
@@ -504,7 +555,15 @@ export function TocItemComponent({
             : undefined,
           outlineOffset: insertPosition === 'inside' ? '-2px' : undefined,
         }}
-        onClick={handleItemClick}
+        onClick={(e) => {
+          // 如果点击已被 handleMouseUp 处理，或者正在拖拽，不触发点击事件
+          if (clickHandledRef.current || isDraggingRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          handleItemClick();
+        }}
       >
         {isEditing ? (
           <input

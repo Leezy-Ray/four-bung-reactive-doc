@@ -60,6 +60,8 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
     const toolbarRef = useRef<HTMLElement | null>(null);
     const quillRef = useRef<any>(null);
     const bindingRef = useRef<QuillBinding | null>(null);
+    const providerRefForSync = useRef<any>(null); // 保存 provider 引用，用于清理 sync 监听器
+    const initialContentRef = useRef<ContentDelta | null | undefined>(initialContent); // 保存最新的 initialContent
     const [quillReady, setQuillReady] = useState(false);
     const [showChartDialog, setShowChartDialog] = useState(false);
     const [showMultiColumnDialog, setShowMultiColumnDialog] = useState(false);
@@ -186,23 +188,115 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             }
           }
 
-          // 设置初始内容（如果提供）
-          if (initialContent && initialContent.ops && initialContent.ops.length > 0) {
-            try {
-              quill.setContents(initialContent as any, 'silent');
-            } catch (e) {
-              console.warn('Failed to set initial content:', e);
-              // 如果设置失败，至少设置一个空内容
-              quill.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
-            }
-          } else {
-            // 如果没有初始内容，设置一个空内容（至少一个换行符）
+          // 关键修复：在创建 QuillBinding 之前，必须确保 Quill 和 YJS 都是空的
+          // 这样可以避免 QuillBinding 创建时将 Quill 的内容同步到 YJS，导致与服务器端内容合并
+          
+          // 先清空 YJS 内容（避免与 Quill 内容合并）
+          const yjsContentBefore = yText.toString();
+          if (yjsContentBefore.length > 0) {
+            yText.delete(0, yjsContentBefore.length);
+          }
+          
+          // 先清空 Quill 内容（只保留一个换行符）
+          const quillLength = quill.getLength();
+          if (quillLength > 1) {
+            // 使用 'silent' 模式，避免触发 change 事件
             quill.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
           }
-
-          // 创建 QuillBinding
+          
+          // 再次检查并清空 YJS（防止在清空 Quill 的过程中 WebSocket 同步了内容）
+          const yjsContentAfterQuillClear = yText.toString();
+          if (yjsContentAfterQuillClear.length > 0) {
+            yText.delete(0, yjsContentAfterQuillClear.length);
+          }
+          
+          // 现在创建 QuillBinding（此时 Quill 和 YJS 都是空的）
           const binding = new QuillBinding(yText, quill, provider.awareness);
           bindingRef.current = binding;
+          
+          // 标记 QuillBinding 已创建
+          (binding as any)._bindingCreated = true;
+          
+          
+          // 监听 WebSocket 同步状态，只有在同步完成后才设置初始内容
+          // 这样可以避免与服务器端内容冲突
+          let hasSetInitialContent = false;
+          let hasSyncedFromServer = false; // 标记是否已从服务器同步了内容
+          let syncTimeoutId: NodeJS.Timeout | null = null;
+          
+          const handleSync = (isSynced: boolean) => {
+            if (isSynced && !hasSetInitialContent) {
+              // 清除之前的超时定时器
+              if (syncTimeoutId) {
+                clearTimeout(syncTimeoutId);
+                syncTimeoutId = null;
+              }
+              
+              // 延迟一小段时间，确保 WebSocket 同步完全完成
+              syncTimeoutId = setTimeout(() => {
+                if (hasSetInitialContent) {
+                  return;
+                }
+                
+                // 检查 YJS 中是否已有内容（可能从服务器端同步来的）
+                const yjsContent = yText.toString();
+                
+                // 如果 YJS 中有内容（且不只是换行符），说明服务器端有内容
+                if (yjsContent && yjsContent.trim() !== '' && yjsContent !== '\n') {
+                  hasSyncedFromServer = true;
+                  hasSetInitialContent = true;
+                  return;
+                }
+                
+                // 如果 YJS 中没有内容（或只有换行符），且 initialContent 存在，才设置初始内容
+                // 使用 ref 获取最新的 initialContent
+                const currentInitialContent = initialContentRef.current;
+                if (currentInitialContent && currentInitialContent.ops && currentInitialContent.ops.length > 0) {
+                  // 清空 YJS
+                  const yjsContentBefore = yText.toString();
+                  if (yjsContentBefore.length > 0) {
+                    yText.delete(0, yjsContentBefore.length);
+                  }
+                  
+                  // 清空 Quill（只保留一个换行符）
+                  const quillLength = quill.getLength();
+                  if (quillLength > 1) {
+                    quill.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
+                  }
+                  
+                  hasSetInitialContent = true;
+                  try {
+                    // 标记已设置初始内容，防止 useEffect 再次设置
+                    (binding as any)._hasSetInitialContent = true;
+                    // 通过 Quill 设置内容，QuillBinding 会自动同步到 YJS
+                    quill.setContents(currentInitialContent as any, 'silent');
+                  } catch (e) {
+                    console.error('设置初始内容失败:', e);
+                  }
+                } else {
+                  hasSetInitialContent = true;
+                  (binding as any)._hasSetInitialContent = true;
+                }
+              }, 100);
+            }
+          };
+          
+          provider.on('sync', handleSync);
+          
+          // 保存 provider 和 handleSync 引用，以便清理时移除
+          providerRefForSync.current = provider;
+          (binding as any)._handleSync = handleSync;
+          (binding as any)._hasSyncedFromServer = () => hasSyncedFromServer; // 保存检查函数
+          (binding as any)._syncTimeoutId = syncTimeoutId; // 保存超时定时器引用
+          
+          // 如果 WebSocket 已经同步完成，立即检查
+          // 但不要立即执行，因为 QuillBinding 刚创建，需要等待一下
+          if (provider.synced) {
+            // 延迟执行，确保 QuillBinding 已经初始化完成
+            setTimeout(() => {
+              handleSync(true);
+            }, 50);
+          }
 
           // 注册 Quill 实例
           // 在 Quill 2.x 中，container 属性可能不存在，使用 root 的父元素或直接使用 editorRef.current
@@ -234,7 +328,8 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
         }
       };
 
-    // 创建 Quill 实例和 QuillBinding
+    // 关键修复：Quill 实例只创建一次，持久化
+    // 当 yText 或 provider 变化时，只重新创建 QuillBinding，不重新创建 Quill
     useEffect(() => {
       // 确保只在客户端执行
       if (typeof window === 'undefined') {
@@ -248,9 +343,137 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
       // 标记是否已取消（用于防止在清理后执行异步操作）
       let cancelled = false;
 
-      // 调用异步初始化函数
+      // 如果 Quill 实例已存在，只重新创建 QuillBinding
+      if (quillRef.current && yText && provider) {
+        // 清理旧的 QuillBinding
+        if (bindingRef.current) {
+          try {
+            const syncTimeoutId = (bindingRef.current as any)?._syncTimeoutId;
+            if (syncTimeoutId) {
+              clearTimeout(syncTimeoutId);
+            }
+            const handleSync = (bindingRef.current as any)?._handleSync;
+            if (handleSync && providerRefForSync.current) {
+              try {
+                providerRefForSync.current.off('sync', handleSync);
+              } catch (e) {
+                // 忽略移除监听器的错误
+              }
+            }
+            bindingRef.current.destroy?.();
+          } catch (e) {
+            console.warn('Cleanup: Error destroying old QuillBinding:', e);
+          }
+          bindingRef.current = null;
+          providerRefForSync.current = null;
+        }
+        
+        // 创建新的 QuillBinding
+        const quill = quillRef.current;
+        
+        // 关键修复：在创建 QuillBinding 之前，必须确保 Quill 和 YJS 都是空的
+        // 这样可以避免 QuillBinding 创建时将 Quill 的内容同步到 YJS，导致与服务器端内容合并
+        
+        // 先清空 YJS 内容（避免与 Quill 内容合并）
+        const yjsContentBefore = yText.toString();
+        if (yjsContentBefore.length > 0) {
+          yText.delete(0, yjsContentBefore.length);
+        }
+        
+        // 先清空 Quill 内容（只保留一个换行符）
+        const quillLength = quill.getLength();
+        if (quillLength > 1) {
+          // 使用 'silent' 模式，避免触发 change 事件
+          quill.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
+        }
+        
+        // 再次检查并清空 YJS（防止在清空 Quill 的过程中 WebSocket 同步了内容）
+        const yjsContentAfterQuillClear = yText.toString();
+        if (yjsContentAfterQuillClear.length > 0) {
+          yText.delete(0, yjsContentAfterQuillClear.length);
+        }
+        
+        // 现在创建 QuillBinding（此时 Quill 和 YJS 都是空的）
+        const binding = new QuillBinding(yText, quill, provider.awareness);
+        bindingRef.current = binding;
+        providerRefForSync.current = provider;
+        
+        // 标记 QuillBinding 已创建
+        (binding as any)._bindingCreated = true;
+        
+        // 设置同步处理逻辑（与 initQuill 中的逻辑相同）
+        let hasSetInitialContent = false;
+        let hasSyncedFromServer = false;
+        let syncTimeoutId: NodeJS.Timeout | null = null;
+        
+        const handleSync = (isSynced: boolean) => {
+          if (isSynced && !hasSetInitialContent) {
+            if (syncTimeoutId) {
+              clearTimeout(syncTimeoutId);
+              syncTimeoutId = null;
+            }
+            
+            syncTimeoutId = setTimeout(() => {
+              if (hasSetInitialContent) {
+                return;
+              }
+              
+              const yjsContent = yText.toString();
+              
+              if (yjsContent && yjsContent.trim() !== '' && yjsContent !== '\n') {
+                hasSyncedFromServer = true;
+                hasSetInitialContent = true;
+                return;
+              }
+              
+              // 使用 ref 获取最新的 initialContent
+              const currentInitialContent = initialContentRef.current;
+              if (currentInitialContent && currentInitialContent.ops && currentInitialContent.ops.length > 0) {
+                // 清空现有内容
+                const yjsContentBefore = yText.toString();
+                if (yjsContentBefore.length > 0) {
+                  yText.delete(0, yjsContentBefore.length);
+                }
+                
+                const quillLength = quill.getLength();
+                if (quillLength > 1) {
+                  quill.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
+                }
+                
+                hasSetInitialContent = true;
+                try {
+                  (binding as any)._hasSetInitialContent = true;
+                  quill.setContents(currentInitialContent as any, 'silent');
+                } catch (e) {
+                  console.error('设置初始内容失败:', e);
+                }
+              } else {
+                hasSetInitialContent = true;
+                (binding as any)._hasSetInitialContent = true;
+              }
+            }, 100);
+          }
+        };
+        
+        provider.on('sync', handleSync);
+        (binding as any)._handleSync = handleSync;
+        (binding as any)._hasSyncedFromServer = () => hasSyncedFromServer;
+        (binding as any)._syncTimeoutId = syncTimeoutId;
+        
+        
+        // 如果 WebSocket 已经同步完成，立即检查
+        if (provider.synced) {
+          setTimeout(() => {
+            handleSync(true);
+          }, 100);
+        }
+        
+        setQuillReady(true);
+        return;
+      }
+
+      // 如果 Quill 实例不存在，创建新的 Quill 实例和 QuillBinding
       initQuill().then(() => {
-        // 如果组件已经卸载或依赖项已变化，不执行后续操作
         if (cancelled) {
           return;
         }
@@ -264,87 +487,67 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
         // 标记为已取消
         cancelled = true;
 
-        // 清理 QuillBinding
+        // 清理 QuillBinding（但保留 Quill 实例）
         if (bindingRef.current) {
           try {
+            const syncTimeoutId = (bindingRef.current as any)?._syncTimeoutId;
+            if (syncTimeoutId) {
+              clearTimeout(syncTimeoutId);
+            }
+            
+            const handleSync = (bindingRef.current as any)?._handleSync;
+            if (handleSync && providerRefForSync.current) {
+              try {
+                providerRefForSync.current.off('sync', handleSync);
+              } catch (e) {
+                // 忽略移除监听器的错误
+              }
+            }
             bindingRef.current.destroy?.();
           } catch (e) {
             console.warn('Cleanup: Error destroying QuillBinding:', e);
           }
           bindingRef.current = null;
+          providerRefForSync.current = null;
         }
         
-        // 清理 Quill 实例和 DOM
-        // 清理整个 parentNode 的内容（包括所有 toolbar）
-        if (editorRef.current && editorRef.current.parentNode) {
-          try {
-            const parentNode = editorRef.current.parentNode;
-            
-            // 移除所有 toolbar（可能有多个）
-            // Quill 会将 toolbar 插入到 parentNode 的第一个位置
-            let child = parentNode.firstChild;
-            while (child) {
-              const nextSibling = child.nextSibling;
-              if (child.nodeType === Node.ELEMENT_NODE) {
-                const element = child as HTMLElement;
-                // 检查是否是 toolbar 或包含 toolbar 的元素
-                if (element.classList.contains('ql-toolbar') || 
-                    element.querySelector('.ql-toolbar')) {
-                  element.remove();
-                }
-              }
-              child = nextSibling;
-            }
-            
-            // 清空 container（editorRef.current）的内容，但保留节点本身
-            if (editorRef.current) {
-              editorRef.current.innerHTML = '';
-            }
-            
-            // 重置 toolbarRef
-            toolbarRef.current = null;
-          } catch (e) {
-            console.warn('Cleanup: Error removing toolbar/container:', e);
-          }
-        }
-        
-        quillRef.current = null;
-        clearGlobalQuillInstance(); // 清除全局 Quill 实例
-        setQuillReady(false);
+        // 关键修复：不要销毁 Quill 实例，让它持久化
+        // 只有在组件真正卸载时才清理（但这里我们让 Quill 持久化）
       };
-    }, [yText, provider, readonly]);
+    }, [yText, provider, readonly]); // 移除 initialContent 作为依赖，使用 ref 来访问最新值
     
-    // 当 initialContent 变化时，更新 Quill 内容（不重新初始化编辑器）
+    // 更新 initialContent ref
     useEffect(() => {
-      if (quillRef.current && quillReady) {
-        try {
-          // 如果 initialContent 存在，更新内容
-          if (initialContent && initialContent.ops) {
-            // 获取当前内容
-            const currentContent = quillRef.current.getContents();
-            const currentOps = currentContent.ops || [];
-            const newOps = initialContent.ops || [];
-            
-            // 比较内容，如果不同才更新
-            const currentOpsStr = JSON.stringify(currentOps);
-            const newOpsStr = JSON.stringify(newOps);
-            
-            if (currentOpsStr !== newOpsStr) {
-              // 使用 'silent' 模式避免触发 change 事件
-              quillRef.current.setContents(initialContent as any, 'silent');
-            }
-          } else if (initialContent === null || initialContent === undefined) {
-            // 如果内容为 null 或 undefined，清空编辑器（但保留一个换行符）
-            const currentLength = quillRef.current.getLength();
-            if (currentLength > 1) {
-              quillRef.current.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
-            }
-          }
-        } catch (e) {
-          console.warn('Failed to update Quill content:', e);
+      initialContentRef.current = initialContent;
+    }, [initialContent]);
+    
+    // 关键修复：移除 initialContent 的 useEffect
+    // 初始内容的设置完全由 handleSync 回调处理，避免在 QuillBinding 创建之前设置内容
+    // 这样可以确保：
+    // 1. QuillBinding 创建时，Quill 和 YJS 都是空的
+    // 2. 只有在 WebSocket 同步完成后，才根据服务器端是否有内容来决定是否设置 initialContent
+    // 3. 避免内容重复的问题
+    
+    // 监听 QuillBinding 创建完成事件
+    useEffect(() => {
+      const handleBindingReady = () => {
+        // 当 QuillBinding 创建完成时，重新触发 initialContent 的检查
+        // 这确保在 QuillBinding 创建之后才设置内容
+        if (quillRef.current && quillReady && bindingRef.current) {
+          // 这里不直接设置内容，而是让上面的 useEffect 重新执行
+          // 通过触发一个状态更新来实现
+          setQuillReady((prev) => {
+            // 返回相同的值，但会触发重新渲染
+            return prev;
+          });
         }
-      }
-    }, [initialContent, quillReady]);
+      };
+      
+      window.addEventListener('quill-binding-ready', handleBindingReady);
+      return () => {
+        window.removeEventListener('quill-binding-ready', handleBindingReady);
+      };
+    }, [quillReady]);
     
     // 当readonly状态变化时，更新Quill的只读状态
     useEffect(() => {
@@ -420,7 +623,6 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
         {quillReady && quillRef.current && (
           <>
             {/* 自定义工具栏 */}
-            {/* {console.log('quillRef.current', quillRef.current)} */}
             {/* <CustomToolbarContainer quillInstance={quillRef.current} /> */}
 
             {/* Slash 命令 Tooltip */}

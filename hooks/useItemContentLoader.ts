@@ -28,16 +28,13 @@ export function useItemContentLoader({
         let result: any;
 
         // 根据 isPublic 判断使用哪个 API
- 
         const isPrivate = item.isPublic !== true; // 只要不是明确标记为 true，就认为是私有文档
-        
-        
         
         if (isPrivate) {
           // 私有文档：使用 /api/documents/{documentId}
           const docId = item.documentId || item.id;
           if (!docId) {
-            console.error(`[loadItemContent] No documentId found for private document item:`, item);
+            console.error('错误: 私有文档缺少 documentId:', item);
             return;
           }
           
@@ -90,7 +87,7 @@ export function useItemContentLoader({
             if (foundItem) {
               setSelectedItem(foundItem);
             } else {
-              console.error(`[loadItemContent] Failed to find item ${item.id} in updated user tree`);
+              console.error('错误: 在树中找不到项', item.id);
               setSelectedItem(updatedItem);
             }
             return;
@@ -107,6 +104,7 @@ export function useItemContentLoader({
           // 公共文档：使用 /api/nodes/{nodeId}
           response = await fetch(`/api/nodes/${item.id}`);
           result = await response.json();
+          
           if (result.success && result.data) {
             // getNodeById 已经返回了包含 document 的数据，直接使用
             const content: ContentDelta | null = result.data.document?.content || null;
@@ -155,21 +153,21 @@ export function useItemContentLoader({
             if (foundItem) {
               setSelectedItem(foundItem);
             } else {
-              console.error(`[loadItemContent] Failed to find item ${item.id} in updated tree`);
+              console.error('错误: 在树中找不到项', item.id);
               setSelectedItem(updatedItem);
             }
             return;
           } else {
-            console.error(`[loadItemContent] Failed to load content for node ${item.id}:`, result.error);
+            console.error('错误: 加载内容失败:', result.error);
           }
         }
       } catch (error) {
-        console.error(`[loadItemContent] Error loading file content for node ${item.id}:`, error);
+        console.error('异常: 加载文件内容失败:', error);
       }
+    } else {
+      // 如果文档已经有内容，直接选中该文档
+      setSelectedItem(item);
     }
-
-    // 如果文档已经有内容，直接选中该文档
-    setSelectedItem(item);
   }, [tocItems, userItems, setTocItems, setUserItems, setSelectedItem]);
 
   return { loadItemContent };

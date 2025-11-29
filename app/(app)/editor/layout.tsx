@@ -85,12 +85,28 @@ export default function EditorLayout({
   // 处理目录项点击
   const handleItemClick = useCallback(
     async (item: TocItem) => {
-      // 切换前，先保存当前编辑的内容
-      if (selectedItem && selectedItem.id !== item.id) {
-        await saveCurrentContent();
+      // 如果点击的是当前选中的文档，不执行任何操作
+      if (selectedItem && selectedItem.id === item.id) {
+        return;
       }
 
-      // 加载内容（如果需要）
+      // 如果切换文档，需要先保存并断开旧的 WebSocket 连接
+      if (selectedItem && selectedItem.id !== item.id && editorRefFromProvider.current) {
+        // 检查是否有 saveAndDisconnect 方法
+        if ('saveAndDisconnect' in editorRefFromProvider.current && 
+            typeof (editorRefFromProvider.current as any).saveAndDisconnect === 'function') {
+          // 保存并断开旧的 WebSocket 连接
+          await (editorRefFromProvider.current as any).saveAndDisconnect();
+        } else {
+          // 如果没有 saveAndDisconnect 方法，只保存内容
+          await saveCurrentContent();
+        }
+      }
+
+      // 等待一小段时间，确保旧的连接完全断开
+      await new Promise(resolve => setTimeout(resolve, 150));
+
+      // 加载新文档内容（这会触发新的 WebSocket 连接）
       await loadItemContent(item);
     },
     [selectedItem, saveCurrentContent, loadItemContent]
@@ -138,6 +154,10 @@ export default function EditorLayout({
 
       // 保存到数据库
       if (selectedItem.documentId) {
+        const timestamp = new Date().toISOString();
+        const logPrefix = `[SAVE_DOC] [${timestamp}]`;
+        const contentStr = JSON.stringify(content);
+        
         // 使用 documents API
         const response = await fetch(`/api/documents/${selectedItem.documentId}`, {
           method: 'PUT',
@@ -146,6 +166,7 @@ export default function EditorLayout({
         });
 
         const result = await response.json();
+        
         if (result.success) {
           // 更新 selectedItem
           setSelectedItem({
@@ -153,21 +174,11 @@ export default function EditorLayout({
             content,
           });
 
-          // 重新加载 nodes（公共目录）和 nodes_user（我的文档）
-          const nodesResponse = await fetch('/api/nodes?tree=true&includeContent=false');
-          const nodesResult = await nodesResponse.json();
-          if (nodesResult.success) {
-            // 使用 convertPublicToTocItems 确保 isPublic 属性正确设置
-            const { convertPublicToTocItems } = await import('@/hooks/useEditorData');
-            setTocItems(convertPublicToTocItems(nodesResult.data));
-          }
-
-          const nodesUserResponse = await fetch('/api/nodes-user?tree=true');
-          const nodesUserResult = await nodesUserResponse.json();
-          if (nodesUserResult.success) {
-            setUserItems(nodesUserResult.data || []);
-          }
+          // 优化：移除立即重新加载目录树，因为 useDocumentSave 已经有防抖的重新加载逻辑
+          // 这样可以避免重复请求，减少网络开销
+          // 目录树会在 useDocumentSave 的防抖逻辑中自动更新（延迟300ms）
         } else {
+          console.error(`${logPrefix} 保存失败:`, result.error);
           throw new Error(result.error || '保存失败');
         }
       } else {
@@ -325,21 +336,28 @@ export default function EditorLayout({
                   </div>
                 ) : (
                   // 有权限（edit 或 view），或者没有 documentId（不需要权限检查），显示编辑器
-                  <EditorProvider
-                    key={selectedItem.id}
-                    content={selectedItem.content}
-                    documentPath={selectedItem.title}
-                    documentId={selectedItem.documentId}
-                    onSave={handleSave}
-                    readonly={selectedItem.documentId ? documentPermission === 'view' : false}
-                  >
-                    <EditorRefSync
-                      onRefReady={(ref) => {
-                        editorRefFromProvider.current = ref;
-                      }}
-                    />
-                    {children}
-                  </EditorProvider>
+                  <>
+                    {(() => {
+                      const contentStr = selectedItem.content ? JSON.stringify(selectedItem.content) : 'null';
+                      const logPrefix = `[EDITOR_PROVIDER] [${new Date().toISOString()}]`;
+                      return null;
+                    })()}
+                    <EditorProvider
+                      key="editor-provider" // 使用固定的 key，让编辑器实例持久化
+                      content={selectedItem.content}
+                      documentPath={selectedItem.title}
+                      documentId={selectedItem.documentId}
+                      onSave={handleSave}
+                      readonly={selectedItem.documentId ? documentPermission === 'view' : false}
+                    >
+                      <EditorRefSync
+                        onRefReady={(ref) => {
+                          editorRefFromProvider.current = ref;
+                        }}
+                      />
+                      {children}
+                    </EditorProvider>
+                  </>
                 )
               ) : (
                 <div className="h-full flex items-center justify-center text-gray-500">
