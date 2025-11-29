@@ -590,7 +590,6 @@ export default function MultiColumnLayout({
                         yAxisMin={item.data.yAxisMin}
                         yAxisMax={item.data.yAxisMax}
                         height={height} // 传递单元格高度，让图表适应单元格高度
-                        editable={false} // 在多列布局中，图表高度由单元格控制，不需要独立编辑
                       />
                     </div>
                     {editable && (

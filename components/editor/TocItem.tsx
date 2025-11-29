@@ -64,7 +64,7 @@ export function TocItemComponent({
     return () => {
       document.body.style.userSelect = '';
       document.body.style.webkitUserSelect = '';
-      document.body.style.msUserSelect = '';
+      (document.body.style as any).msUserSelect = '';
     };
   }, []);
   
@@ -157,7 +157,7 @@ export function TocItemComponent({
         // 禁用文本选择，防止拖拽时选中文本
         document.body.style.userSelect = 'none';
         document.body.style.webkitUserSelect = 'none';
-        document.body.style.msUserSelect = 'none';
+        (document.body.style as any).msUserSelect = 'none';
         
         startDrag(item, offset);
         
@@ -289,7 +289,7 @@ export function TocItemComponent({
       // 恢复文本选择
       document.body.style.userSelect = '';
       document.body.style.webkitUserSelect = '';
-      document.body.style.msUserSelect = '';
+      (document.body.style as any).msUserSelect = '';
       
       // 如果只是点击（没有拖拽），触发点击事件
       if (!isDraggingRef.current) {
