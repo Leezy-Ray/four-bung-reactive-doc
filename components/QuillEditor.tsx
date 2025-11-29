@@ -187,8 +187,17 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
           }
 
           // 设置初始内容（如果提供）
-          if (initialContent) {
-            quill.setContents(initialContent as any, 'silent');
+          if (initialContent && initialContent.ops && initialContent.ops.length > 0) {
+            try {
+              quill.setContents(initialContent as any, 'silent');
+            } catch (e) {
+              console.warn('Failed to set initial content:', e);
+              // 如果设置失败，至少设置一个空内容
+              quill.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
+            }
+          } else {
+            // 如果没有初始内容，设置一个空内容（至少一个换行符）
+            quill.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
           }
 
           // 创建 QuillBinding
@@ -303,14 +312,46 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
         clearGlobalQuillInstance(); // 清除全局 Quill 实例
         setQuillReady(false);
       };
-    }, [yText, provider, initialContent, readonly]);
+    }, [yText, provider, readonly]);
+    
+    // 当 initialContent 变化时，更新 Quill 内容（不重新初始化编辑器）
+    useEffect(() => {
+      if (quillRef.current && quillReady) {
+        try {
+          // 如果 initialContent 存在，更新内容
+          if (initialContent && initialContent.ops) {
+            // 获取当前内容
+            const currentContent = quillRef.current.getContents();
+            const currentOps = currentContent.ops || [];
+            const newOps = initialContent.ops || [];
+            
+            // 比较内容，如果不同才更新
+            const currentOpsStr = JSON.stringify(currentOps);
+            const newOpsStr = JSON.stringify(newOps);
+            
+            if (currentOpsStr !== newOpsStr) {
+              // 使用 'silent' 模式避免触发 change 事件
+              quillRef.current.setContents(initialContent as any, 'silent');
+            }
+          } else if (initialContent === null || initialContent === undefined) {
+            // 如果内容为 null 或 undefined，清空编辑器（但保留一个换行符）
+            const currentLength = quillRef.current.getLength();
+            if (currentLength > 1) {
+              quillRef.current.setContents({ ops: [{ insert: '\n' }] } as any, 'silent');
+            }
+          }
+        } catch (e) {
+          console.warn('Failed to update Quill content:', e);
+        }
+      }
+    }, [initialContent, quillReady]);
     
     // 当readonly状态变化时，更新Quill的只读状态
     useEffect(() => {
-      if (quillRef.current) {
+      if (quillRef.current && quillReady) {
         quillRef.current.enable(!readonly);
       }
-    }, [readonly]);
+    }, [readonly, quillReady]);
 
     // 监听自定义事件（用于工具栏按钮触发对话框）
     useEffect(() => {
