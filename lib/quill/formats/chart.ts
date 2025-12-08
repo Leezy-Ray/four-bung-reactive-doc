@@ -113,6 +113,37 @@ export class ChartBlot extends BlockEmbed {
         return;
       }
       
+      // 检查是否点击在编辑输入框的容器内（包括输入框本身和对话框）
+      const isEditDialog = target.closest('.absolute.z-50') !== null || 
+                          target.closest('[class*="border-blue-500"]') !== null;
+      if (isEditDialog) {
+        return;
+      }
+      
+      // 检查是否点击在 ECharts 图表区域内
+      // ECharts 使用 canvas 元素渲染图表，也可能使用 SVG
+      const isEChartsElement = 
+        target.tagName === 'CANVAS' || 
+        target.tagName === 'SVG' ||
+        target.closest('canvas') !== null ||
+        target.closest('svg') !== null ||
+        // 检查是否在包含 ECharts 实例的容器内
+        target.closest('[data-echarts-instance]') !== null;
+      
+      // 如果点击在 ECharts 元素上，不阻止事件，让 ECharts 处理点击事件
+      if (isEChartsElement) {
+        return;
+      }
+      
+      // 检查是否点击在图表容器内的其他可交互区域
+      // 查找包含 ReactECharts 的容器（通过查找包含 canvas 的 div）
+      const chartContainer = domNode.querySelector('div[style*="position"]') || 
+                            domNode.querySelector('canvas')?.parentElement;
+      if (chartContainer && chartContainer.contains(target) && chartContainer.querySelector('canvas')) {
+        // 如果点击在图表容器内（且容器包含 canvas），不阻止事件
+        return;
+      }
+      
       // 获取Quill实例
       const quill = getGlobalQuillInstance() 
       if (!quill) {
@@ -179,11 +210,39 @@ export class ChartBlot extends BlockEmbed {
       }, 0);
     };
 
+    // 处理键盘事件，防止 Quill 处理输入框的键盘事件
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      
+      // 检查是否在输入框、文本区域或其他交互元素中
+      const isInteractiveElement = target.tagName === 'INPUT' || 
+                                   target.tagName === 'TEXTAREA' ||
+                                   target.isContentEditable ||
+                                   target.closest('input, textarea, [contenteditable="true"]') !== null;
+      
+      // 检查是否在编辑对话框中
+      const isInEditDialog = target.closest('.absolute.z-50') !== null ||
+                            target.closest('[class*="border-blue-500"]') !== null;
+      
+      // 如果是在交互元素中或编辑对话框中，阻止 Quill 处理键盘事件
+      if (isInteractiveElement || isInEditDialog) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        // 对于输入框，完全阻止 Quill 处理
+        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+          e.preventDefault();
+        }
+      }
+    };
+
     // 使用capture阶段捕获事件，确保在其他处理之前处理
     domNode.addEventListener('click', handleClick, true);
+    domNode.addEventListener('keydown', handleKeyDown, true);
+    domNode.addEventListener('keyup', handleKeyDown, true);
     
     // 保存事件处理器引用，以便在detach时清理
     (domNode as any).__chartBlotClickHandler = handleClick;
+    (domNode as any).__chartBlotKeyHandler = handleKeyDown;
   }
 
   renderChart() {
@@ -235,6 +294,114 @@ export class ChartBlot extends BlockEmbed {
           (quill as any).update('user');
         }
       },
+      onConfigUpdate: (config) => {
+        if (!quill) return;
+        
+        // 更新 DOM 属性
+        if (config.metricId !== undefined) {
+          domNode.setAttribute('data-chart-metric-id', config.metricId.toString());
+        }
+        if (config.startYear !== undefined) {
+          domNode.setAttribute('data-chart-start-year', config.startYear);
+        }
+        if (config.endYear !== undefined) {
+          domNode.setAttribute('data-chart-end-year', config.endYear);
+        }
+        if (config.yAxisMin !== undefined) {
+          domNode.setAttribute('data-chart-y-axis-min', config.yAxisMin.toString());
+        } else if (config.yAxisMin === null) {
+          domNode.removeAttribute('data-chart-y-axis-min');
+        }
+        if (config.yAxisMax !== undefined) {
+          domNode.setAttribute('data-chart-y-axis-max', config.yAxisMax.toString());
+        } else if (config.yAxisMax === null) {
+          domNode.removeAttribute('data-chart-y-axis-max');
+        }
+        
+        // 找到这个 Blot 在文档中的位置
+        const blot = (quill as any).scroll.find(domNode, true);
+        if (blot) {
+          const blotIndex = blot.offset((quill as any).scroll);
+          
+          // 在更新 DOM 属性之前，先获取当前 Blot 的值
+          // 这样我们可以合并新旧值
+          const currentValue = (this.constructor as typeof ChartBlot).value(domNode);
+          
+          // 构建新的值（合并当前值和新的配置）
+          const newValue: ChartBlotValue = {
+            ...currentValue,
+            ...(config.metricId !== undefined && { metricId: config.metricId }),
+            ...(config.startYear !== undefined && { startYear: config.startYear }),
+            ...(config.endYear !== undefined && { endYear: config.endYear }),
+            ...(config.yAxisMin !== undefined && { yAxisMin: config.yAxisMin }),
+            ...(config.yAxisMax !== undefined && { yAxisMax: config.yAxisMax }),
+          };
+          
+          // 保存当前光标位置
+          const currentSelection = quill.getSelection();
+          
+          // 使用 Quill 的 format API 更新 Blot 的值
+          // 这会触发 Quill 的内容变更事件
+          try {
+            // 先删除旧的 Blot（使用 'silent' 模式避免触发事件）
+            quill.deleteText(blotIndex, 1, 'silent');
+            // 插入新的 Blot（使用新值，这会触发 'user' 事件）
+            // insertEmbed 会调用 ChartBlot.create(newValue)，这会创建带有正确属性的新 DOM 节点
+            quill.insertEmbed(blotIndex, 'chart', newValue, 'user');
+            
+            // 确保 Quill 的内容变更被正确检测
+            // 使用 setTimeout 确保 DOM 更新完成后再触发事件
+            setTimeout(() => {
+              // 手动触发一次内容变更检测，确保 WebSocket 同步
+              const currentDelta = quill.getContents();
+              if (typeof (quill as any).emitter !== 'undefined' && (quill as any).emitter) {
+                // 触发 text-change 事件，确保内容变更被检测到
+                (quill as any).emitter.emit('text-change', currentDelta, currentDelta, 'user');
+              }
+            }, 10);
+            
+            // 恢复光标位置（如果之前有光标）
+            if (currentSelection) {
+              // 如果光标在 Blot 之后，保持位置；如果在 Blot 之前，也保持位置
+              const newIndex = currentSelection.index <= blotIndex ? currentSelection.index : currentSelection.index;
+              quill.setSelection(newIndex, 0, 'silent');
+            }
+          } catch (error) {
+            console.warn('ChartBlot: Failed to update via format API, using fallback', error);
+            // 如果 format API 失败，使用 fallback：直接更新 DOM 并触发事件
+            // 重新渲染组件以应用新配置
+            setTimeout(() => {
+              this.renderChart();
+            }, 50);
+            
+            // 手动触发 Quill 的内容变更事件
+            if (typeof (quill as any).update === 'function') {
+              (quill as any).update('user');
+            }
+            // 触发 text-change 事件（使用 Quill 的内部事件系统）
+            const oldDelta = quill.getContents();
+            const newDelta = quill.getContents();
+            if (typeof (quill as any).emitter !== 'undefined' && (quill as any).emitter) {
+              (quill as any).emitter.emit('text-change', newDelta, oldDelta, 'user');
+            }
+          }
+        } else {
+          // 如果找不到 Blot，使用 fallback 方法
+          setTimeout(() => {
+            this.renderChart();
+          }, 50);
+          
+          if (typeof (quill as any).update === 'function') {
+            (quill as any).update('user');
+          }
+          // 触发 text-change 事件（使用 Quill 的内部事件系统）
+          const oldDelta = quill.getContents();
+          const newDelta = quill.getContents();
+          if (typeof (quill as any).emitter !== 'undefined' && (quill as any).emitter) {
+            (quill as any).emitter.emit('text-change', newDelta, oldDelta, 'user');
+          }
+        }
+      },
     });
     
     // 如果 root 已存在，直接更新；否则创建新的 root
@@ -256,6 +423,14 @@ export class ChartBlot extends BlockEmbed {
       const handler = (domNode as any).__chartBlotClickHandler;
       domNode.removeEventListener('click', handler, true);
       delete (domNode as any).__chartBlotClickHandler;
+    }
+    
+    // 清理键盘事件监听器
+    if (domNode && (domNode as any).__chartBlotKeyHandler) {
+      const handler = (domNode as any).__chartBlotKeyHandler;
+      domNode.removeEventListener('keydown', handler, true);
+      domNode.removeEventListener('keyup', handler, true);
+      delete (domNode as any).__chartBlotKeyHandler;
     }
 
     // 清理 React root

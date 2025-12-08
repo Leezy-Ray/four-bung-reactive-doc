@@ -1,6 +1,7 @@
 'use client';
 
 import  { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import ReactECharts from 'echarts-for-react';
 
 interface ChartData {
@@ -30,6 +31,13 @@ interface ChartDataProps {
   height?: string; // 图表高度
 
   onHeightUpdate?: (height: string) => void; // 高度更新回调
+  onConfigUpdate?: (config: {
+    metricId?: number;
+    startYear?: string;
+    endYear?: string;
+    yAxisMin?: number;
+    yAxisMax?: number;
+  }) => void; // 配置更新回调
 }
 
 export default function ChartDataComponent({
@@ -41,8 +49,10 @@ export default function ChartDataComponent({
   height = '400px',
 
   onHeightUpdate,
+  onConfigUpdate,
 }: ChartDataProps) {
   const [metrics, setMetrics] = useState<Metric[]>([]);
+  const [metricSearchQuery, setMetricSearchQuery] = useState('');
   const [selectedMetricId, setSelectedMetricId] = useState<string>(metricId.toString());
   const [chartData, setChartData] = useState<Record<string, ChartData> | null>(null);
   const [metricName, setMetricName] = useState<string>('');
@@ -53,6 +63,38 @@ export default function ChartDataComponent({
   const [localYAxisMin, setLocalYAxisMin] = useState<string>(yAxisMin?.toString() || '');
   const [localYAxisMax, setLocalYAxisMax] = useState<string>(yAxisMax?.toString() || '');
   const [showConfig, setShowConfig] = useState(false);
+  const [editingField, setEditingField] = useState<'title' | 'yAxisRange' | 'startYear' | 'endYear' | null>(null);
+  const [editInputValue, setEditInputValue] = useState<string>('');
+  const [editYAxisMin, setEditYAxisMin] = useState<string>('');
+  const [editYAxisMax, setEditYAxisMax] = useState<string>('');
+  const minInputRef = useRef<HTMLInputElement>(null);
+  const maxInputRef = useRef<HTMLInputElement>(null);
+  const yearInputRef = useRef<HTMLInputElement>(null);
+  const [dialogPosition, setDialogPosition] = useState({ top: 0, left: 0 });
+  const dialogContainerRef = useRef<HTMLDivElement>(null);
+
+  // 根据搜索关键词过滤指标
+  const filteredMetrics = useMemo(() => {
+    if (!metricSearchQuery.trim()) {
+      return metrics;
+    }
+    // 将搜索关键词拆分成多个部分（按空格、下划线、中划线等分隔符）
+    const queryParts = metricSearchQuery
+      .toLowerCase()
+      .trim()
+      .split(/[\s_\-]+/)
+      .filter(part => part.length > 0);
+    
+    if (queryParts.length === 0) {
+      return metrics;
+    }
+    
+    // 检查指标名称是否包含所有搜索部分（不要求连续）
+    return metrics.filter(metric => {
+      const metricNameLower = metric.metric_name.toLowerCase();
+      return queryParts.every(part => metricNameLower.includes(part));
+    });
+  }, [metrics, metricSearchQuery]);
   const [isResizing, setIsResizing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const innerContainerRef = useRef<HTMLDivElement>(null);
@@ -118,6 +160,19 @@ export default function ChartDataComponent({
     setLocalYAxisMin(yAxisMin?.toString() || '');
     setLocalYAxisMax(yAxisMax?.toString() || '');
   }, [metricId, startYear, endYear, yAxisMin, yAxisMax]);
+
+  // 保存配置到 Blot
+  const saveConfig = useCallback((updates: {
+    metricId?: number;
+    startYear?: string;
+    endYear?: string;
+    yAxisMin?: number;
+    yAxisMax?: number;
+  }) => {
+    if (onConfigUpdate) {
+      onConfigUpdate(updates);
+    }
+  }, [onConfigUpdate]);
 
   // 同步外部传入的高度变化（当 height prop 更新时，清除本地状态）
   useEffect(() => {
@@ -337,7 +392,7 @@ export default function ChartDataComponent({
         rafIdRef.current = null;
       }
     };
-  }, [isResizing, , onHeightUpdate]);
+  }, [isResizing, onHeightUpdate]);
 
   // 辅助函数：计算一年中的第几天
   const getDayOfYear = (month: number, day: number): number => {
@@ -359,7 +414,9 @@ export default function ChartDataComponent({
     
     let allValues: number[] = [];
     Object.values(chartData).forEach(yearData => {
-      allValues = allValues.concat(yearData.values.filter(val => val !== null));
+      // 确保正确处理所有数值，包括负数
+      const validValues = yearData.values.filter(val => val !== null && val !== undefined && !isNaN(val));
+      allValues = allValues.concat(validValues);
     });
     
     let defaultYAxisMin = '';
@@ -369,6 +426,10 @@ export default function ChartDataComponent({
       const minValue = Math.min(...allValues);
       const maxValue = Math.max(...allValues);
       
+      // 对于负数，Math.floor 会向下取整（更小的值）
+      // 例如：Math.floor(-3000 / 100) * 100 = Math.floor(-30) * 100 = -30 * 100 = -3000
+      // 对于正数，Math.ceil 会向上取整（更大的值）
+      // 例如：Math.ceil(500 / 100) * 100 = Math.ceil(5) * 100 = 5 * 100 = 500
       defaultYAxisMin = Math.floor(minValue / 100) * 100 + '';
       defaultYAxisMax = Math.ceil(maxValue / 100) * 100 + '';
     }
@@ -432,7 +493,7 @@ export default function ChartDataComponent({
       }
       
       return {
-        name: `${year} (日数据)`,
+        name: `${year} `,
         type: 'line',
         data: processedData,
         smooth: true,
@@ -467,7 +528,25 @@ export default function ChartDataComponent({
     return {
       title: {
         text: `${metricName} (${localStartYear}-${localEndYear})`,
-        left: 'center'
+        left: 'center',
+        textStyle: {
+          cursor: 'pointer',
+          color: editingField === 'title' ? '#3b82f6' : '#333',
+          fontSize: 16
+        },
+        triggerEvent: true,
+        // 使用 rich text 使年份部分可单独点击
+        rich: {
+          metric: {
+            cursor: 'pointer',
+            color: editingField === 'title' ? '#3b82f6' : '#333'
+          },
+          year: {
+            cursor: 'pointer',
+            color: editingField === 'startYear' || editingField === 'endYear' ? '#3b82f6' : '#666',
+            padding: [0, 4, 0, 4]
+          }
+        }
       },
       tooltip: {
         trigger: 'axis',
@@ -476,7 +555,7 @@ export default function ChartDataComponent({
           
           let result = (dailyLabels[dateIndex] || '') + '<br/>';
           params.forEach((param: any) => {
-            const year = param.seriesName ? param.seriesName.replace(' (日数据)', '') : '';
+            const year = param.seriesName ? param.seriesName.replace(' ', '') : '';
             if (year && allDailyDataRef.current[year] && dateIndex >= 0 && dateIndex < allDailyDataRef.current[year].length) {
               const originalData = allDailyDataRef.current[year][dateIndex];
               if (originalData !== null) {
@@ -501,7 +580,7 @@ export default function ChartDataComponent({
         right: 10,
         top: 20,
         bottom: 20,
-        data: Object.keys(chartData).map(year => `${year} (日数据)`)
+        data: Object.keys(chartData).map(year => `${year} `)
       },
       xAxis: {
         type: 'category',
@@ -531,7 +610,16 @@ export default function ChartDataComponent({
         axisLabel: {
           formatter: function (value: number) {
             return value.toString();
-          }
+          },
+          color: editingField === 'yAxisRange' ? '#3b82f6' : '#666'
+        },
+        triggerEvent: true,
+    
+        nameLocation: 'middle',
+        nameGap: 50,
+        nameTextStyle: {
+          cursor: 'pointer',
+          color: editingField === 'yAxisRange' ? '#3b82f6' : '#666'
         }
       },
       series: detailedSeries,
@@ -547,11 +635,182 @@ export default function ChartDataComponent({
         }
       ]
     };
-  }, [chartData, localYAxisMin, localYAxisMax, metricName, localStartYear, localEndYear]);
+  }, [chartData, localYAxisMin, localYAxisMax, metricName, localStartYear, localEndYear, editingField]);
 
-  // 保存配置（在 MultiColumnLayout 中不需要，因为图表是独立的 Blot）
-  // 配置更改会通过 ChartData 组件内部状态管理
+  // 处理图表事件
+  const handleChartEvents = useCallback((params: any) => {
+    console.log('params', params);
+    // 点击标题 - 打开配置面板（用于选择指标）
+    if (params.componentType === 'title') {
+      // 检查是否点击了年份部分（通过点击位置判断）
+      const titleText = `${metricName} (${localStartYear}-${localEndYear})`;
+      const yearStartIndex = titleText.indexOf('(');
+      const yearEndIndex = titleText.indexOf(')');
+      
+      // 如果点击位置在年份范围内，编辑年份
+      if (params.offsetX && yearStartIndex >= 0 && yearEndIndex >= 0) {
+        // 简单判断：点击左半部分编辑起始年份，右半部分编辑结束年份
+        const titleWidth = params.offsetX || 0;
+        const titleCenter = titleWidth / 2;
+        if (params.offsetX < titleCenter) {
+          setEditingField('startYear');
+          setEditInputValue(localStartYear);
+        } else {
+          setEditingField('endYear');
+          setEditInputValue(localEndYear);
+        }
+      } else {
+        // 点击指标名称部分，打开配置面板
+        setShowConfig(true);
+      }
+      return;
+    }
+    // 点击 Y 轴标签 - 编辑 Y 轴范围（同时编辑最小值和最大值）
+    if (params.componentType === 'yAxis') {
+      const yAxisMin = localYAxisMin ? parseFloat(localYAxisMin) : undefined;
+      const yAxisMax = localYAxisMax ? parseFloat(localYAxisMax) : undefined;
+      
+      // 设置编辑状态为 Y 轴范围，并加载当前的最小值和最大值
+      setEditingField('yAxisRange');
+      setEditYAxisMin(yAxisMin !== undefined ? yAxisMin.toString() : '');
+      setEditYAxisMax(yAxisMax !== undefined ? yAxisMax.toString() : '');
+      return;
+    }
+  }, [localYAxisMin, localYAxisMax, localStartYear, localEndYear, metricName]);
 
+  // 确保容器有明确的高度，避免 ECharts 报错
+  // 如果没有 onHeightUpdate（在多列布局中），使用 100% 高度；否则使用固定高度
+  const isInMultiColumn = !onHeightUpdate;
+  const containerHeight = localHeight || height;
+  const heightValue = isInMultiColumn 
+    ? '100%' 
+    : (typeof containerHeight === 'string' ? containerHeight : `${containerHeight}px`);
+
+  // 处理编辑输入框的保存
+  const handleEditSave = useCallback(() => {
+    if (editingField === 'yAxisRange') {
+      const minValue = editYAxisMin ? parseFloat(editYAxisMin) : undefined;
+      const maxValue = editYAxisMax ? parseFloat(editYAxisMax) : undefined;
+      saveConfig({ 
+        yAxisMin: minValue,
+        yAxisMax: maxValue
+      });
+      setEditingField(null);
+      setEditYAxisMin('');
+      setEditYAxisMax('');
+    } else if (editingField === 'startYear') {
+      if (editInputValue) {
+        saveConfig({ startYear: editInputValue });
+      }
+      setEditingField(null);
+      setEditInputValue('');
+    } else if (editingField === 'endYear') {
+      if (editInputValue) {
+        saveConfig({ endYear: editInputValue });
+      }
+      setEditingField(null);
+      setEditInputValue('');
+    }
+  }, [editingField, editInputValue, editYAxisMin, editYAxisMax, saveConfig]);
+
+  // 处理编辑输入框的取消
+  const handleEditCancel = useCallback(() => {
+    setEditingField(null);
+    setEditInputValue('');
+    setEditYAxisMin('');
+    setEditYAxisMax('');
+  }, []);
+
+  // 使用原生事件监听器阻止 Quill 处理所有输入框的键盘事件
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      // 检查是否在任何输入框中
+      const isInInput = 
+        target.tagName === 'INPUT' || 
+        target.tagName === 'TEXTAREA' ||
+        // 检查是否在编辑对话框中
+        (target.tagName === 'INPUT' && target.closest('.fixed') !== null) ||
+        // 检查是否在配置面板中
+        (target.tagName === 'INPUT' && target.closest('.mb-4.p-4.bg-gray-50') !== null) ||
+        // 检查是否是特定的 ref 输入框
+        target === minInputRef.current ||
+        target === maxInputRef.current ||
+        target === yearInputRef.current;
+      
+      if (isInInput) {
+        // 阻止事件传播到 Quill
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const isInInput = 
+        target.tagName === 'INPUT' || 
+        target.tagName === 'TEXTAREA' ||
+        (target.tagName === 'INPUT' && target.closest('.fixed') !== null) ||
+        (target.tagName === 'INPUT' && target.closest('.mb-4.p-4.bg-gray-50') !== null) ||
+        target === minInputRef.current ||
+        target === maxInputRef.current ||
+        target === yearInputRef.current;
+      
+      if (isInInput) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    };
+
+    const handleInput = (e: Event) => {
+      const target = e.target as HTMLElement;
+      const isInInput = 
+        target.tagName === 'INPUT' || 
+        target.tagName === 'TEXTAREA' ||
+        (target.tagName === 'INPUT' && target.closest('.fixed') !== null) ||
+        (target.tagName === 'INPUT' && target.closest('.mb-4.p-4.bg-gray-50') !== null) ||
+        target === minInputRef.current ||
+        target === maxInputRef.current ||
+        target === yearInputRef.current;
+      
+      if (isInInput) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    };
+
+    // 在捕获阶段添加事件监听器，确保在 Quill 之前处理
+    document.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('keyup', handleKeyUp, true);
+    document.addEventListener('input', handleInput, true);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('keyup', handleKeyUp, true);
+      document.removeEventListener('input', handleInput, true);
+    };
+  }, []);
+
+  // 计算编辑对话框的位置
+  useEffect(() => {
+    if (editingField && dialogContainerRef.current) {
+      if (editingField === 'yAxisRange') {
+        // Y 轴编辑框居中屏幕
+        setDialogPosition({
+          top: window.innerHeight / 2,
+          left: window.innerWidth / 2
+        });
+      } else {
+        // 年份编辑框在顶部居中
+        setDialogPosition({
+          top: 20,
+          left: window.innerWidth / 2
+        });
+      }
+    }
+  }, [editingField]);
+
+  // 条件返回必须在所有 Hooks 之后
   if (loading && !chartData) {
     return (
       <div className="flex items-center justify-center p-8">
@@ -568,27 +827,217 @@ export default function ChartDataComponent({
     );
   }
 
-  // 确保容器有明确的高度，避免 ECharts 报错
-  // 如果没有 onHeightUpdate（在多列布局中），使用 100% 高度；否则使用固定高度
-  const isInMultiColumn = !onHeightUpdate;
-  const containerHeight = localHeight || height;
-  const heightValue = isInMultiColumn 
-    ? '100%' 
-    : (typeof containerHeight === 'string' ? containerHeight : `${containerHeight}px`);
+  // 编辑对话框内容
+  const editDialogContent = editingField && (editingField === 'yAxisRange' || editingField === 'startYear' || editingField === 'endYear') ? (
+    <div 
+      className="fixed bg-white border-2 border-blue-500 rounded-lg shadow-lg p-3"
+      style={{
+        zIndex: 9999,
+        top: `${dialogPosition.top}px`,
+        left: `${dialogPosition.left}px`,
+        transform: editingField === 'yAxisRange' ? 'translate(-50%, -50%)' : 'translateX(-50%)',
+        minWidth: editingField === 'yAxisRange' ? '280px' : '200px'
+      }}
+    >
+          {editingField === 'yAxisRange' ? (
+            <>
+           
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Y轴最大值:
+                </label>
+                <input
+                  ref={maxInputRef}
+                  type="text"
+                  value={editYAxisMax}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    // 允许空值、负号、小数点
+                    if (value === '' || /^-?\d*\.?\d*$/.test(value)) {
+                      setEditYAxisMax(value);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    // 阻止事件冒泡到 Quill
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                    
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleEditSave();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      handleEditCancel();
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onFocus={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  placeholder="自动"
+                  className="block w-full rounded-md border-gray-300 shadow-sm text-sm mb-2"
+                />
+              </div>
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Y轴最小值:
+                </label>
+                <input
+                  ref={minInputRef}
+                  type="text"
+                  value={editYAxisMin}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    // 允许空值、负号、小数点
+                    if (value === '' || /^-?\d*\.?\d*$/.test(value)) {
+                      setEditYAxisMin(value);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    // 阻止事件冒泡到 Quill
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                    
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleEditSave();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      handleEditCancel();
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onFocus={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  autoFocus
+                  placeholder="自动"
+                  className="block w-full rounded-md border-gray-300 shadow-sm text-sm mb-2"
+                />
+              </div>
+            </>
+          ) : (
+            <div className="mb-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                {editingField === 'startYear' ? '起始年份:' : '结束年份:'}
+              </label>
+              <input
+                ref={yearInputRef}
+                type="text"
+                value={editInputValue}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  // 只允许数字
+                  if (value === '' || /^\d+$/.test(value)) {
+                    setEditInputValue(value);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  // 阻止事件冒泡到 Quill
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                  
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleEditSave();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    handleEditCancel();
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onFocus={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                autoFocus
+                className="block w-full rounded-md border-gray-300 shadow-sm text-sm mb-2"
+              />
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                handleEditCancel();
+              }}
+              className="px-3 py-1 bg-gray-200 hover:bg-gray-300 rounded text-sm"
+            >
+              取消
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                handleEditSave();
+              }}
+              className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded text-sm"
+            >
+              保存
+            </button>
+          </div>
+        </div>
+  ) : null;
 
   return (
-    <div className="relative" style={{ width: '100%', height: heightValue, minHeight: isInMultiColumn ? '100%' : heightValue, display: 'flex', flexDirection: 'column' }}>
-    
-        <div className="mb-2 flex justify-end">
-          <button
-            onClick={() => setShowConfig(!showConfig)}
-            className="text-xs bg-blue-500 hover:bg-blue-600 text-white px-2 py-1 rounded"
-          >
-            {showConfig ? '隐藏配置' : '编辑配置'}
-          </button>
-        </div>
+    <>
+      {/* 使用 Portal 将编辑对话框渲染到 body，避免 Quill 干扰 */}
+      {typeof window !== 'undefined' && editDialogContent && createPortal(
+        editDialogContent,
+        document.body
+      )}
       
-      
+      <div 
+        ref={dialogContainerRef}
+        className="relative" 
+        style={{ width: '100%', height: heightValue, minHeight: isInMultiColumn ? '100%' : heightValue, display: 'flex', flexDirection: 'column' }}
+      >
       {showConfig &&   (
         <div className="mb-4 p-4 bg-gray-50 rounded-lg border">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -596,18 +1045,97 @@ export default function ChartDataComponent({
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 指标:
               </label>
+              <div className="relative mb-2">
+                <input
+                  type="text"
+                  value={metricSearchQuery}
+                  onChange={(e) => setMetricSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    // 阻止事件冒泡到 Quill
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onKeyUp={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onKeyPress={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onFocus={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      e.nativeEvent.stopImmediatePropagation();
+                    }
+                  }}
+                  placeholder="搜索指标..."
+                  className="block w-full pl-8 pr-8 rounded-md border-gray-300 shadow-sm text-sm"
+                  style={{ paddingTop: '6px', paddingBottom: '6px' }}
+                />
+                <span
+                  className="absolute left-2 top-1/2 transform -translate-y-1/2 text-gray-400 text-sm"
+                  style={{ pointerEvents: 'none' }}
+                >
+                  🔍
+                </span>
+                {metricSearchQuery && (
+                  <button
+                    onClick={() => setMetricSearchQuery('')}
+                    className="absolute right-2 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 text-lg leading-none"
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '20px', height: '20px' }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
               <select
                 value={selectedMetricId}
-                onChange={(e) => setSelectedMetricId(e.target.value)}
+                onChange={(e) => {
+                  const newMetricId = e.target.value;
+                  setSelectedMetricId(newMetricId);
+                  if (newMetricId) {
+                    saveConfig({ metricId: parseInt(newMetricId) });
+                  }
+                }}
                 className="block w-full rounded-md border-gray-300 shadow-sm text-sm"
               >
                 <option value="">选择指标</option>
-                {metrics.map((metric) => (
-                  <option key={metric.id} value={metric.id}>
-                    {metric.metric_name}
+                {filteredMetrics.length > 0 ? (
+                  filteredMetrics.map((metric) => (
+                    <option key={metric.id} value={metric.id}>
+                      {metric.metric_name}
+                    </option>
+                  ))
+                ) : (
+                  <option value="" disabled>
+                    {metricSearchQuery ? '未找到匹配的指标' : '暂无指标'}
                   </option>
-                ))}
+                )}
               </select>
+              {metricSearchQuery && (
+                <div className="mt-1 text-xs text-gray-500">
+                  找到 {filteredMetrics.length} 个匹配的指标
+                </div>
+              )}
             </div>
             
             <div>
@@ -615,9 +1143,57 @@ export default function ChartDataComponent({
                 起始年份:
               </label>
               <input
-                type="number"
+                type="text"
                 value={localStartYear}
-                onChange={(e) => setLocalStartYear(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  // 只允许数字
+                  if (value === '' || /^\d+$/.test(value)) {
+                    setLocalStartYear(value);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  // 阻止事件冒泡到 Quill
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onKeyUp={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onKeyPress={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onFocus={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onBlur={() => {
+                  if (localStartYear) {
+                    saveConfig({ startYear: localStartYear });
+                  }
+                }}
                 className="block w-full rounded-md border-gray-300 shadow-sm text-sm"
               />
             </div>
@@ -627,38 +1203,61 @@ export default function ChartDataComponent({
                 结束年份:
               </label>
               <input
-                type="number"
+                type="text"
                 value={localEndYear}
-                onChange={(e) => setLocalEndYear(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  // 只允许数字
+                  if (value === '' || /^\d+$/.test(value)) {
+                    setLocalEndYear(value);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  // 阻止事件冒泡到 Quill
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onKeyUp={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onKeyPress={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onFocus={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent) {
+                    e.nativeEvent.stopImmediatePropagation();
+                  }
+                }}
+                onBlur={() => {
+                  if (localEndYear) {
+                    saveConfig({ endYear: localEndYear });
+                  }
+                }}
                 className="block w-full rounded-md border-gray-300 shadow-sm text-sm"
               />
             </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Y轴最小值:
-              </label>
-              <input
-                type="number"
-                value={localYAxisMin}
-                onChange={(e) => setLocalYAxisMin(e.target.value)}
-                placeholder="自动"
-                className="block w-full rounded-md border-gray-300 shadow-sm text-sm"
-              />
-            </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Y轴最大值:
-              </label>
-              <input
-                type="number"
-                value={localYAxisMax}
-                onChange={(e) => setLocalYAxisMax(e.target.value)}
-                placeholder="自动"
-                className="block w-full rounded-md border-gray-300 shadow-sm text-sm"
-              />
-            </div>
+
           </div>
           
           <div className="mt-4 flex justify-end space-x-2">
@@ -670,7 +1269,14 @@ export default function ChartDataComponent({
             </button>
             <button
               onClick={() => {
-                // 配置更改会通过组件内部状态自动保存
+                // 保存所有配置
+                saveConfig({
+                  metricId: selectedMetricId ? parseInt(selectedMetricId) : undefined,
+                  startYear: localStartYear,
+                  endYear: localEndYear,
+                  yAxisMin: localYAxisMin ? parseFloat(localYAxisMin) : undefined,
+                  yAxisMax: localYAxisMax ? parseFloat(localYAxisMax) : undefined,
+                });
                 setShowConfig(false);
               }}
               className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded text-sm"
@@ -721,7 +1327,10 @@ export default function ChartDataComponent({
               <ReactECharts 
                 option={chartOption} 
                 notMerge={true}
-                style={{ height: '100%', width: '100%', minHeight: '200px' }} 
+                style={{ height: '100%', width: '100%', minHeight: '200px' }}
+                onEvents={{
+                  click: handleChartEvents
+                }}
               />
             ) : (
               <div style={{ padding: '20px', textAlign: 'center', color: '#999' }}>
@@ -781,6 +1390,7 @@ export default function ChartDataComponent({
           )}
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }

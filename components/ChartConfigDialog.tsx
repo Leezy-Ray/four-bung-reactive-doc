@@ -48,6 +48,7 @@ export default function ChartConfigDialog({
   centerMode = false,
 }: ChartConfigDialogProps) {
   const [metrics, setMetrics] = useState<Array<{ id: number; metric_name: string }>>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [config, setConfig] = useState({
     metricId: '',
     startYear: '2021',
@@ -57,6 +58,29 @@ export default function ChartConfigDialog({
   });
   const dialogRef = useRef<HTMLDivElement>(null);
   const [dialogPosition, setDialogPosition] = useState({ x: 0, y: 0 });
+
+  // 根据搜索关键词过滤指标
+  const filteredMetrics = React.useMemo(() => {
+    if (!searchQuery.trim()) {
+      return metrics;
+    }
+    // 将搜索关键词拆分成多个部分（按空格、下划线、中划线等分隔符）
+    const queryParts = searchQuery
+      .toLowerCase()
+      .trim()
+      .split(/[\s_\-]+/)
+      .filter(part => part.length > 0);
+    
+    if (queryParts.length === 0) {
+      return metrics;
+    }
+    
+    // 检查指标名称是否包含所有搜索部分（不要求连续）
+    return metrics.filter(metric => {
+      const metricNameLower = metric.metric_name.toLowerCase();
+      return queryParts.every(part => metricNameLower.includes(part));
+    });
+  }, [metrics, searchQuery]);
 
   // 加载指标列表
   useEffect(() => {
@@ -75,6 +99,13 @@ export default function ChartConfigDialog({
           }
         })
         .catch(err => console.error('Failed to fetch metrics:', err));
+    }
+  }, [open]);
+
+  // 当对话框关闭时，清空搜索框
+  useEffect(() => {
+    if (!open) {
+      setSearchQuery('');
     }
   }, [open]);
 
@@ -190,6 +221,64 @@ export default function ChartConfigDialog({
           <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '4px', color: '#374151' }}>
             指标:
           </label>
+          <div style={{ position: 'relative', marginBottom: '8px' }}>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索指标..."
+              style={{
+                width: '100%',
+                padding: '6px 8px 6px 32px',
+                border: '1px solid #d1d5db',
+                borderRadius: '4px',
+                fontSize: '14px',
+                boxSizing: 'border-box',
+              }}
+            />
+            <span
+              style={{
+                position: 'absolute',
+                left: '8px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: '#9ca3af',
+                fontSize: '14px',
+              }}
+            >
+              🔍
+            </span>
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery('')}
+                style={{
+                  position: 'absolute',
+                  right: '8px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: '#9ca3af',
+                  fontSize: '16px',
+                  padding: '0',
+                  width: '20px',
+                  height: '20px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.color = '#374151';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.color = '#9ca3af';
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
           <select
             value={config.metricId}
             onChange={(e) => setConfig(prev => ({ ...prev, metricId: e.target.value }))}
@@ -202,12 +291,23 @@ export default function ChartConfigDialog({
             }}
           >
             <option value="">选择指标</option>
-            {metrics.map((metric) => (
-              <option key={metric.id} value={metric.id}>
-                {metric.metric_name}
+            {filteredMetrics.length > 0 ? (
+              filteredMetrics.map((metric) => (
+                <option key={metric.id} value={metric.id}>
+                  {metric.metric_name}
+                </option>
+              ))
+            ) : (
+              <option value="" disabled>
+                {searchQuery ? '未找到匹配的指标' : '暂无指标'}
               </option>
-            ))}
+            )}
           </select>
+          {searchQuery && (
+            <div style={{ marginTop: '4px', fontSize: '12px', color: '#6b7280' }}>
+              找到 {filteredMetrics.length} 个匹配的指标
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
@@ -248,45 +348,7 @@ export default function ChartConfigDialog({
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-          <div>
-            <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '4px', color: '#374151' }}>
-              Y轴最小值:
-            </label>
-            <input
-              type="number"
-              value={config.yAxisMin}
-              onChange={(e) => setConfig(prev => ({ ...prev, yAxisMin: e.target.value }))}
-              placeholder="自动"
-              style={{
-                width: '100%',
-                padding: '6px 8px',
-                border: '1px solid #d1d5db',
-                borderRadius: '4px',
-                fontSize: '14px',
-              }}
-            />
-          </div>
 
-          <div>
-            <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '4px', color: '#374151' }}>
-              Y轴最大值:
-            </label>
-            <input
-              type="number"
-              value={config.yAxisMax}
-              onChange={(e) => setConfig(prev => ({ ...prev, yAxisMax: e.target.value }))}
-              placeholder="自动"
-              style={{
-                width: '100%',
-                padding: '6px 8px',
-                border: '1px solid #d1d5db',
-                borderRadius: '4px',
-                fontSize: '14px',
-              }}
-            />
-          </div>
-        </div>
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>

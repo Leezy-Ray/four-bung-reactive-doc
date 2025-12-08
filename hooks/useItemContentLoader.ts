@@ -21,14 +21,16 @@ export function useItemContentLoader({
   userItems,
 }: UseItemContentLoaderOptions) {
   const loadItemContent = useCallback(async (item: TocItem) => {
-    // 如果文档没有内容（content 为 undefined），尝试加载内容
-    if (item.content === undefined) {
-      try {
-        let response: Response;
-        let result: any;
+    // 总是从数据库加载最新内容，确保显示的是数据库中的最新数据
+    // 这样可以避免使用缓存的内容，特别是在切换文档时
+    try {
 
-        // 根据 isPublic 判断使用哪个 API
-        const isPrivate = item.isPublic !== true; // 只要不是明确标记为 true，就认为是私有文档
+      
+      let response: Response;
+      let result: any;
+
+      // 根据 isPublic 判断使用哪个 API
+      const isPrivate = item.isPublic !== true; // 只要不是明确标记为 true，就认为是私有文档
         
         if (isPrivate) {
           // 私有文档：使用 /api/documents/{documentId}
@@ -44,6 +46,8 @@ export function useItemContentLoader({
           if (result.success && result.data) {
             const content: ContentDelta | null = result.data.content || null;
             const documentId: number = result.data.id;
+            
+
 
             // 更新节点内容
             const updatedItem: TocItem = {
@@ -109,6 +113,8 @@ export function useItemContentLoader({
             // getNodeById 已经返回了包含 document 的数据，直接使用
             const content: ContentDelta | null = result.data.document?.content || null;
             const documentId: number | undefined = result.data.documentId || result.data.document?.id;
+            
+
 
             // 更新节点内容
             const updatedItem: TocItem = {
@@ -163,11 +169,9 @@ export function useItemContentLoader({
         }
       } catch (error) {
         console.error('异常: 加载文件内容失败:', error);
+        // 如果加载失败，至少选中该文档（使用缓存的内容）
+        setSelectedItem(item);
       }
-    } else {
-      // 如果文档已经有内容，直接选中该文档
-      setSelectedItem(item);
-    }
   }, [tocItems, userItems, setTocItems, setUserItems, setSelectedItem]);
 
   return { loadItemContent };

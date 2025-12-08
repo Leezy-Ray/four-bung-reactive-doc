@@ -240,6 +240,15 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                 
                 // 检查 YJS 中是否已有内容（可能从服务器端同步来的）
                 const yjsContent = yText.toString();
+                const currentInitialContent = initialContentRef.current;
+                const quillContent = quill.getContents();
+                const quillText = quill.getText();
+                
+                // 详细的调试日志：比较数据库、YJS 和 Quill 的内容
+                const dbContentStr = currentInitialContent ? JSON.stringify(currentInitialContent) : null;
+                const quillContentStr = JSON.stringify(quillContent);
+                
+             
                 
                 // 如果 YJS 中有内容（且不只是换行符），说明服务器端有内容
                 if (yjsContent && yjsContent.trim() !== '' && yjsContent !== '\n') {
@@ -250,7 +259,6 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                 
                 // 如果 YJS 中没有内容（或只有换行符），且 initialContent 存在，才设置初始内容
                 // 使用 ref 获取最新的 initialContent
-                const currentInitialContent = initialContentRef.current;
                 if (currentInitialContent && currentInitialContent.ops && currentInitialContent.ops.length > 0) {
                   // 清空 YJS
                   const yjsContentBefore = yText.toString();
@@ -270,10 +278,21 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                     (binding as any)._hasSetInitialContent = true;
                     // 通过 Quill 设置内容，QuillBinding 会自动同步到 YJS
                     quill.setContents(currentInitialContent as any, 'silent');
+                    
+                    // 延迟检查同步后的状态
+                    setTimeout(() => {
+                      const yjsAfterSync = yText.toString();
+                      const quillAfterSync = quill.getText();
+                      const quillDeltaAfterSync = quill.getContents();
+                      const dbContentStrAfterSync = JSON.stringify(currentInitialContent);
+                      
+
+                    }, 200);
                   } catch (e) {
                     console.error('设置初始内容失败:', e);
                   }
                 } else {
+
                   hasSetInitialContent = true;
                   (binding as any)._hasSetInitialContent = true;
                 }
