@@ -8,7 +8,7 @@ export type TocItem = {
   content?: ContentDelta | null;
   children?: TocItem[];
   documentId?: number;
-  nodeId?: number; // 对于私有文档，保存 nodes_user.id，用于创建子节点等操作
+  nodeId?: number; // 对于私有文档，保存 nodes_user.id；对于公共文档，保存 nodes.id
   isPublic?: boolean; // 是否是公共文档
 };
 

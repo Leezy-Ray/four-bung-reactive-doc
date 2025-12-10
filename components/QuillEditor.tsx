@@ -13,12 +13,11 @@ import { useEffect, useRef, useCallback, useState, forwardRef, useImperativeHand
 import { QuillBinding } from 'y-quill';
 import { useSession } from 'next-auth/react';
 import type { ContentDelta } from '@/types/content';
-import { ChartBlot } from '@/lib/quill/formats/chart';
+import {ChartBlot}  from '@/lib/quill/formats/chart';
 import { MultiColumnBlot } from '@/lib/quill/formats/multi-column';
 import { FileBlot } from '@/lib/quill/formats/file';
 import { ImageBlot } from '@/lib/quill/formats/image';
 import { registerQuillInstance, clearGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
-import CustomToolbarContainer from '@/components/CustomToolbarContainer';
 import SlashCommandTooltip from '@/components/SlashCommandTooltip';
 import LineStartButton from '@/components/LineStartButton';
 import ChartConfigDialog from '@/components/ChartConfigDialog';

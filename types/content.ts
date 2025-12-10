@@ -72,3 +72,20 @@ export function createDeltaFromHTML(html: string): ContentDelta {
   // 这里返回空 Delta，实际转换应该在 RichTextEditor 组件中通过 Quill 的 clipboard.convert 完成
   return emptyDelta;
 }
+
+/**
+ * 从 Delta 格式中提取纯文本
+ * 用于全文搜索索引
+ */
+export function extractTextFromDelta(delta: ContentDelta | null | undefined): string {
+  if (!delta || !delta.ops || delta.ops.length === 0) {
+    return '';
+  }
+  
+  return delta.ops
+    .filter(op => typeof op.insert === 'string')
+    .map(op => op.insert as string)
+    .join('')
+    .replace(/\n+/g, ' ') // 将多个换行符替换为空格
+    .trim();
+}

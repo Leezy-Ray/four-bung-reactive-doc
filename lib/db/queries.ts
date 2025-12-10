@@ -289,10 +289,17 @@ export async function getDocumentById(id: number, isPublic?: boolean) {
 }
 
 export async function createDocument(data: NewDocumentPublic | NewDocumentPrivate, isPublic: boolean) {
+  // 如果 content 存在，自动提取 searchText
+  const documentData = { ...data };
+  if (documentData.content) {
+    const { extractTextFromDelta } = require('@/types/content');
+    documentData.searchText = extractTextFromDelta(documentData.content as any);
+  }
+  
   if (isPublic) {
-    return await db.insert(documentsPublic).values(data as NewDocumentPublic).returning();
+    return await db.insert(documentsPublic).values(documentData as NewDocumentPublic).returning();
   } else {
-    return await db.insert(documentsPrivate).values(data as NewDocumentPrivate).returning();
+    return await db.insert(documentsPrivate).values(documentData as NewDocumentPrivate).returning();
   }
 }
 
@@ -306,10 +313,17 @@ export async function updateDocument(id: number, data: Partial<NewDocumentPublic
     isPublic = docResult.isPublic!;
   }
   
+  // 如果 content 存在，自动提取 searchText
+  const updateData = { ...data };
+  if (updateData.content) {
+    const { extractTextFromDelta } = require('@/types/content');
+    updateData.searchText = extractTextFromDelta(updateData.content as any);
+  }
+  
   if (isPublic) {
-    return await db.update(documentsPublic).set({ ...data, updatedAt: new Date() }).where(eq(documentsPublic.id, id)).returning();
+    return await db.update(documentsPublic).set({ ...updateData, updatedAt: new Date() }).where(eq(documentsPublic.id, id)).returning();
   } else {
-    return await db.update(documentsPrivate).set({ ...data, updatedAt: new Date() }).where(eq(documentsPrivate.id, id)).returning();
+    return await db.update(documentsPrivate).set({ ...updateData, updatedAt: new Date() }).where(eq(documentsPrivate.id, id)).returning();
   }
 }
 
@@ -340,6 +354,26 @@ export async function getNodeById(id: number) {
     .from(nodes)
     .leftJoin(documentsPublic, eq(nodes.documentId, documentsPublic.id))
     .where(eq(nodes.id, id))
+    .limit(1);
+  
+  if (result.length === 0) return null;
+  
+  return {
+    ...result[0].node,
+    document: result[0].document,
+  };
+}
+
+// 通过 documentId 查找 nodeId（用于公共文档）
+export async function getNodeByDocumentId(documentId: number) {
+  const result = await db
+    .select({
+      node: nodes,
+      document: documentsPublic,
+    })
+    .from(nodes)
+    .leftJoin(documentsPublic, eq(nodes.documentId, documentsPublic.id))
+    .where(eq(nodes.documentId, documentId))
     .limit(1);
   
   if (result.length === 0) return null;

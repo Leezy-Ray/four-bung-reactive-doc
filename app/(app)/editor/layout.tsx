@@ -86,8 +86,16 @@ export default function EditorLayout({
   const handleItemClick = useCallback(
     async (item: TocItem) => {
       // 如果点击的是当前选中的文档，不执行任何操作
-      if (selectedItem && selectedItem.id === item.id) {
-        return;
+      // 同时检查 id 和 documentId，因为搜索选择的文档可能 id 不同但 documentId 相同
+      if (selectedItem) {
+        if (selectedItem.id === item.id) {
+          return;
+        }
+        // 如果 documentId 相同，也认为是同一个文档
+        if (selectedItem.documentId && item.documentId && 
+            selectedItem.documentId === item.documentId) {
+          return;
+        }
       }
 
       // 如果切换文档，需要先保存并断开旧的 WebSocket 连接
@@ -268,7 +276,7 @@ export default function EditorLayout({
             <div
               ref={sidebarRef}
               style={{ width: `${sidebarWidth}px`, minWidth: `${SIDEBAR_MIN_WIDTH}px` }}
-              className="relative flex-shrink-0 h-full overflow-x-hidden"
+              className="relative shrink-0 h-full overflow-x-hidden"
             >
               <EditorSidebar
                 isOpen={isSidebarOpen}
@@ -290,7 +298,7 @@ export default function EditorLayout({
             {/* 拖拽分隔条 */}
             <div
               onMouseDown={handleMouseDown}
-              className={`w-1 h-full bg-gray-300 hover:bg-blue-500 cursor-col-resize flex-shrink-0 transition-colors ${
+              className={`w-1 h-full bg-gray-300 hover:bg-blue-500 cursor-col-resize shrink-0 transition-colors ${
                 isResizing ? 'bg-blue-500' : ''
               }`}
               style={{ touchAction: 'none' }}
@@ -308,8 +316,75 @@ export default function EditorLayout({
             documentPermission={documentPermission}
             autoSaveEnabled={autoSaveEnabled}
             onToggleAutoSave={setAutoSaveEnabled}
-     
             session={session}
+            onSelectDocument={async (documentId, isPublic) => {
+              // 防止重复加载：如果当前选中的文档就是目标文档，直接返回
+              if (selectedItem && selectedItem.documentId === documentId) {
+                // 检查是否是公共文档
+                if (isPublic && selectedItem.isPublic === true) {
+                  return;
+                }
+                // 检查是否是私有文档
+                if (!isPublic && selectedItem.isPublic !== true) {
+                  return;
+                }
+              }
+
+              // 根据 documentId 和 isPublic 查找对应的 TocItem
+              const findItemByDocumentId = (items: TocItem[]): TocItem | null => {
+                for (const item of items) {
+                  if (item.documentId === documentId) {
+                    // 检查是否是公共文档
+                    if (isPublic && item.isPublic === true) {
+                      return item;
+                    }
+                    // 检查是否是私有文档
+                    if (!isPublic && item.isPublic !== true) {
+                      return item;
+                    }
+                  }
+                  if (item.children) {
+                    const found = findItemByDocumentId(item.children);
+                    if (found) return found;
+                  }
+                }
+                return null;
+              };
+
+              // 在公共文档和私有文档中查找
+              const foundItem = findItemByDocumentId(tocItems) || findItemByDocumentId(userItems);
+              
+              if (foundItem) {
+                // 如果找到了，使用 handleItemClick 来加载（它会处理保存和断开连接）
+                await handleItemClick(foundItem);
+              } else {
+                // 如果没找到，创建一个临时的 TocItem 来加载文档
+                // 对于公共文档，需要通过 documentId 查找 nodeId
+                let tempItemId = documentId;
+                if (isPublic) {
+                  // 对于公共文档，需要通过 documentId 查找 nodeId
+                  try {
+                    const nodeResponse = await fetch(`/api/nodes/${documentId}`);
+                    const nodeResult = await nodeResponse.json();
+                    if (nodeResult.success && nodeResult.data && nodeResult.data.id) {
+                      tempItemId = nodeResult.data.id; // 使用 nodeId
+                    }
+                  } catch (e) {
+                    console.warn('Failed to find nodeId by documentId, using documentId as id:', e);
+                  }
+                }
+                
+                const tempItem: TocItem = {
+                  id: tempItemId,
+                  title: '加载中...',
+                  level: 1,
+                  documentId,
+                  isPublic: isPublic ? true : undefined,
+                };
+                // 使用 handleItemClick 来加载（它会处理保存和断开连接）
+                await handleItemClick(tempItem);
+              }
+            }}
           />
 
           {/* Editor Content - takes remaining space */}

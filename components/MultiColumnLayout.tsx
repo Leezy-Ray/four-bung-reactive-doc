@@ -366,7 +366,7 @@ export default function MultiColumnLayout({
             style={{
               position: 'absolute',
               top: '4px',
-              right: '4px',
+              left: '4px',
               width: '32px',
               height: '32px',
               borderRadius: '4px',

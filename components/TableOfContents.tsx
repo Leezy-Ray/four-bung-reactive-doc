@@ -298,7 +298,7 @@ export default function TableOfContents({
     <>
       {/* 展开状态的目录 */}
       {externalIsExpanded && (
-        <div className="table-of-contents bg-white  w-64 flex-shrink-0 h-full transition-all duration-300">
+        <div className="table-of-contents bg-white  w-64 shrink-0 h-full transition-all duration-300">
           <div className="h-full flex flex-col">
             <div className="mb-3 sticky top-0 bg-white pb-2  px-4 pt-4 flex items-center justify-between z-10">
               <h3 className="text-sm font-semibold text-gray-700">文档目录</h3>

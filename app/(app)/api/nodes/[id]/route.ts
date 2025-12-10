@@ -29,21 +29,39 @@ export async function GET(
       );
     }
     
+    console.log(`[API_NODES_GET] 开始查询节点，nodeId: ${nodeId}`);
+    
+    // 通过 nodeId 查找节点（nodes 表 -> documents_public）
     const node = await getNodeById(nodeId);
     
     if (!node) {
+      console.error(`[API_NODES_GET] 节点未找到，nodeId: ${nodeId}`);
       return NextResponse.json(
         { success: false, error: 'Node not found' },
         { status: 404 }
       );
     }
+    
+    console.log(`[API_NODES_GET] 节点找到，nodeId: ${node.id}, documentId: ${node.documentId}`);
 
     // 检查查看权限
-    if (node.documentId && !(await canViewDocument(node.documentId))) {
-      return NextResponse.json(
-        { success: false, error: 'Forbidden: No permission to view this document' },
-        { status: 403 }
-      );
+    if (node.documentId) {
+      try {
+        const hasPermission = await canViewDocument(node.documentId);
+        if (!hasPermission) {
+          console.error(`[API_NODES_GET] 无查看权限，nodeId: ${nodeId}, documentId: ${node.documentId}`);
+          return NextResponse.json(
+            { success: false, error: 'Forbidden: No permission to view this document' },
+            { status: 403 }
+          );
+        }
+      } catch (permError: any) {
+        console.error(`[API_NODES_GET] 权限检查失败，nodeId: ${nodeId}, documentId: ${node.documentId}`, permError);
+        return NextResponse.json(
+          { success: false, error: `Permission check failed: ${permError?.message || 'Unknown error'}` },
+          { status: 500 }
+        );
+      }
     }
     
     // 添加调试日志
@@ -56,10 +74,19 @@ export async function GET(
     console.log(`[API_NODES_GET] 文档内容完整:`, node.document?.content);
     
     return NextResponse.json({ success: true, data: node });
-  } catch (error) {
-    console.error('Error fetching node:', error);
+  } catch (error: any) {
+    console.error('[API_NODES_GET] 错误详情:', {
+      message: error?.message,
+      stack: error?.stack,
+      code: error?.code,
+      name: error?.name,
+    });
     return NextResponse.json(
-      { success: false, error: 'Failed to fetch node' },
+      { 
+        success: false, 
+        error: 'Failed to fetch node',
+        details: error?.message || 'Unknown error'
+      },
       { status: 500 }
     );
   }

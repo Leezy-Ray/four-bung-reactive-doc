@@ -402,6 +402,26 @@ export class ChartBlot extends BlockEmbed {
           }
         }
       },
+      onDelete: () => {
+        if (!quill) return;
+        
+        // 找到当前 Blot 在 Quill 中的索引
+        const blot = (quill as any).scroll.find(domNode, true);
+        if (blot) {
+          const blotIndex = blot.offset((quill as any).scroll);
+          if (blotIndex !== null && blotIndex !== undefined) {
+            // 删除 Blot（删除 1 个字符，因为 Blot 占用 1 个字符位置）
+            quill.deleteText(blotIndex, 1, 'user');
+            
+            // 如果删除后还有内容，将光标设置到删除位置
+            const length = quill.getLength();
+            if (length > 1) {
+              const newIndex = Math.min(blotIndex, length - 1);
+              quill.setSelection(newIndex, 0, 'user');
+            }
+          }
+        }
+      },
     });
     
     // 如果 root 已存在，直接更新；否则创建新的 root

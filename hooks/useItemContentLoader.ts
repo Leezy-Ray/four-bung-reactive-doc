@@ -21,8 +21,6 @@ export function useItemContentLoader({
   userItems,
 }: UseItemContentLoaderOptions) {
   const loadItemContent = useCallback(async (item: TocItem) => {
-    // 总是从数据库加载最新内容，确保显示的是数据库中的最新数据
-    // 这样可以避免使用缓存的内容，特别是在切换文档时
     try {
 
       

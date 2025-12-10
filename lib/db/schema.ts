@@ -138,6 +138,7 @@ export const documentsPublic = pgTable('documents_public', {
   id: serial('id').primaryKey(),
   title: varchar('title', { length: 200 }), // 文档标题
   content: jsonb('content').notNull(), // Delta JSON 格式的内容
+  searchText: text('search_text'), // 提取的纯文本，用于全文搜索
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -147,6 +148,7 @@ export const documentsPrivate = pgTable('documents_private', {
   id: serial('id').primaryKey(),
   title: varchar('title', { length: 200 }), // 文档标题
   content: jsonb('content').notNull(), // Delta JSON 格式的内容
+  searchText: text('search_text'), // 提取的纯文本，用于全文搜索
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
