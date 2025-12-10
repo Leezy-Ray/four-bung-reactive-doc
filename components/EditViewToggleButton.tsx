@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback } from 'react';
-import type { CustomToolbarItemProps } from './CustomToolbarContainer';
+import type { CustomToolbarItemProps } from './types';
 
 interface EditViewToggleProps extends CustomToolbarItemProps {
   isEditMode: boolean;

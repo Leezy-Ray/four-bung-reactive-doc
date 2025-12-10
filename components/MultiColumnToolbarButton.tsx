@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import type { CustomToolbarItemProps } from './CustomToolbarContainer';
+import type { CustomToolbarItemProps } from './types';
 
 interface MultiColumnToolbarButtonProps extends CustomToolbarItemProps {
   onClick: () => void;
