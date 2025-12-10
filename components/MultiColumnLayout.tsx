@@ -213,6 +213,41 @@ export default function MultiColumnLayout({
     onItemRemove(cellId);
   }, [onItemRemove]);
 
+  // 处理图表配置更新
+  const handleChartConfigUpdate = useCallback((cellId: string, config: {
+    metricId?: number;
+    startYear?: string;
+    endYear?: string;
+    yAxisMin?: number;
+    yAxisMax?: number;
+  }) => {
+    // 直接通过 cellId 查找该单元格的 item
+    const item = items.find(item => {
+      // 新格式：使用 cellId
+      if ((item as any).cellId === cellId) return true;
+      // 兼容旧格式：解析 cellId 并匹配
+      const [rowIndexStr, columnIndexStr] = cellId.split('-');
+      const columnIndex = parseInt(columnIndexStr, 10);
+      if (item.columnIndex === columnIndex) return true;
+      return false;
+    });
+    
+    if (!item || item.type !== 'chart') return;
+
+    // 合并新的配置到现有数据
+    const updatedData = {
+      ...item.data,
+      ...(config.metricId !== undefined && { metricId: config.metricId }),
+      ...(config.startYear !== undefined && { startYear: config.startYear }),
+      ...(config.endYear !== undefined && { endYear: config.endYear }),
+      ...(config.yAxisMin !== undefined && { yAxisMin: config.yAxisMin }),
+      ...(config.yAxisMax !== undefined && { yAxisMax: config.yAxisMax }),
+    };
+
+    // 调用 onItemInsert 来更新数据（它会处理更新逻辑）
+    onItemInsert(cellId, 'chart', updatedData);
+  }, [items, onItemInsert]);
+
   // 处理点击外部关闭菜单
   const handleClickOutside = useCallback((e: MouseEvent) => {
     const target = e.target as HTMLElement;
@@ -590,6 +625,7 @@ export default function MultiColumnLayout({
                         yAxisMin={item.data.yAxisMin}
                         yAxisMax={item.data.yAxisMax}
                         height={height} // 传递单元格高度，让图表适应单元格高度
+                        onConfigUpdate={(config) => handleChartConfigUpdate(cellId, config)}
                       />
                     </div>
                     {editable && (
