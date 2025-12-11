@@ -252,3 +252,28 @@ body {
   display: inline-flex;
   align-items: center;
 }
+
+/* 图表容器 hover 时显示删除按钮 */
+.chart-container:hover .chart-delete-button {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+.chart-delete-button:hover {
+  background-color: rgba(239, 68, 68, 0.8) !important;
+}
+
+/* 多列布局单元格 hover 时显示删除按钮 */
+.cell-content-container .cell-delete-button {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cell-content-container:hover .cell-delete-button {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cell-delete-button:hover {
+  background-color: rgba(239, 68, 68, 0.8) !important;
+}

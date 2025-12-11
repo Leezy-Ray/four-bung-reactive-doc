@@ -24,7 +24,7 @@ export default function DeleteConfirmDialog({
   if (!show) return null;
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center z-50 pointer-events-none" onClick={onCancel}>
+    <div className="fixed inset-0 flex items-center justify-center pointer-events-none" style={{ zIndex: 9999 }} onClick={onCancel}>
       {/* 居中的浮动弹窗 - 无背景遮罩 */}
       <div
         className="relative bg-white rounded-lg shadow-2xl p-6 max-w-md w-full mx-4 transform transition-all pointer-events-auto"

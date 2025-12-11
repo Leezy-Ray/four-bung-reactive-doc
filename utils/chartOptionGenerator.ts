@@ -170,7 +170,7 @@ export function generateChartOption({
   // 5. 返回配置
   return {
     title: {
-      text: `${metricName} (${localStartYear}-${localEndYear})`,
+      text: `${metricName} `,
       left: 'center',
       textStyle: {
         cursor: 'pointer',
@@ -220,10 +220,10 @@ export function generateChartOption({
     },
     legend: {
       type: 'scroll',
-      orient: 'vertical',
-      right: 10,
-      top: 20,
-      bottom: 20,
+      orient: 'horizontal',
+      left: 'center',
+      bottom: 10,
+      top: 'auto',
       data: Object.keys(chartData).map(year => `${year} `)
     },
     xAxis: {
@@ -264,15 +264,41 @@ export function generateChartOption({
       }
     },
     series: detailedSeries,
+    // dataZoom 初始配置，默认隐藏，通过 JS setOption 控制显示
     dataZoom: [
       {
-        type: 'inside',
+        type: 'slider',
+        show: false, // 初始隐藏，hover 时通过 setOption 显示
         start: 0,
-        end: 100
-      },
-      {
-        start: 0,
-        end: 100
+        end: 100,
+        showDetail: false,
+        showDataShadow: false,
+        filterMode: 'none',
+        handleStyle: {
+          color: '#3b82f6'
+        },
+        dataBackground: {
+          lineStyle: {
+            opacity: 0
+          },
+          areaStyle: {
+            opacity: 0
+          }
+        },
+        selectedDataBackground: {
+          lineStyle: {
+            opacity: 0
+          },
+          areaStyle: {
+            opacity: 0
+          }
+        },
+        borderColor: '#e5e7eb',
+        fillerColor: 'rgba(59, 130, 246, 0.1)',
+        handleIcon: 'path://M10.7,11.9v-1.3H9.3v1.3c-4.9,0.3-8.8,4.4-8.8,9.4c0,5,3.9,9.1,8.8,9.4v1.3h1.3v-1.3c4.9-0.3,8.8-4.4,8.8-9.4C19.5,16.3,15.6,12.2,10.7,11.9z M13.3,24.4H6.7V23.1h6.6V24.4z M13.3,19.6H6.7v-1.4h6.6V19.6z',
+        handleSize: '80%',
+        height: 15,
+        bottom: 40
       }
     ]
   };

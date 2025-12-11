@@ -47,6 +47,7 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "react-quill-new": "^3.6.0",
+    "swr": "^2.3.7",
     "use-debounce": "^10.0.6",
     "ws": "^8.18.3",
     "y-quill": "^1.0.0",

@@ -6,10 +6,9 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef, useCallback, memo } from 'react';
 import ReactECharts from 'echarts-for-react';
 import DeleteConfirmDialog from '@/components/DeleteConfirmDialog';
-import type { DailyDataItem } from '@/types/chart';
 
 interface ChartContainerProps {
   chartOption: any;
@@ -26,7 +25,7 @@ interface ChartContainerProps {
   onDelete?: () => void;
 }
 
-export function ChartContainer({
+function ChartContainerComponent({
   chartOption,
   containerRef,
   innerContainerRef,
@@ -40,13 +39,31 @@ export function ChartContainer({
   handleChartEvents,
   onDelete,
 }: ChartContainerProps) {
-  const [isHovered, setIsHovered] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const echartsRef = useRef<any>(null);
+
+  // 更新 slider 显示状态（必须通过 ECharts API，因为 slider 是 canvas 渲染的）
+  const updateSliderVisibility = useCallback((show: boolean) => {
+    if (!echartsRef.current) return;
+    
+    const echartsInstance = echartsRef.current.getEchartsInstance();
+    if (!echartsInstance) return;
+
+    echartsInstance.setOption({
+      dataZoom: [{
+        show: show
+      }]
+    }, { 
+      notMerge: false,
+      lazyUpdate: true,
+      silent: true
+    });
+  }, []);
 
   return (
     <div 
       ref={containerRef}
-      className="bg-white p-4 rounded-lg shadow" 
+      className="chart-container bg-white p-4 rounded-lg shadow" 
       style={{ 
         display: 'flex', 
         flexDirection: 'column', 
@@ -57,21 +74,12 @@ export function ChartContainer({
         minHeight: isInMultiColumn ? '100%' : (localHeight || height),
       }}
       onMouseEnter={(e) => {
-        e.stopPropagation(); // 阻止事件冒泡到父元素
-        setIsHovered(true);
+        e.stopPropagation();
+        updateSliderVisibility(true);
       }}
       onMouseLeave={(e) => {
-        e.stopPropagation(); // 阻止事件冒泡到父元素
-        // 检查鼠标是否真的离开了容器，还是只是移动到了子元素中
-        const relatedTarget = e.relatedTarget as Node | null;
-        const currentTarget = e.currentTarget;
-        
-        // 如果 relatedTarget 是 null 或者是 currentTarget 的子元素，不更新状态
-        if (relatedTarget && currentTarget.contains(relatedTarget)) {
-          return;
-        }
-        
-        setIsHovered(false);
+        e.stopPropagation();
+        updateSliderVisibility(false);
       }}
     >
       {/* 删除按钮 */}
@@ -86,6 +94,7 @@ export function ChartContainer({
             e.preventDefault();
             e.stopPropagation();
           }}
+          className="chart-delete-button"
           style={{
             position: 'absolute',
             top: '8px',
@@ -104,14 +113,8 @@ export function ChartContainer({
             fontSize: '16px',
             lineHeight: '1',
             transition: 'opacity 0.2s, background-color 0.2s',
-            opacity: isHovered ? 1 : 0,
-            pointerEvents: isHovered ? 'auto' : 'none',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.8)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
+            opacity: 0,
+            pointerEvents: 'none',
           }}
           title="删除图表"
           aria-label="删除图表"
@@ -122,16 +125,36 @@ export function ChartContainer({
       <div 
         ref={innerContainerRef}
         style={{ flex: 1, minHeight: 200, width: '100%', position: 'relative', overflow: 'hidden' }}
+        onWheel={(e) => {
+          e.stopPropagation();
+        }}
       >
         {containerReady && containerRef.current && innerContainerRef.current && 
          containerRef.current.clientHeight > 0 && containerRef.current.clientWidth > 0 &&
          innerContainerRef.current.clientHeight > 0 && innerContainerRef.current.clientWidth > 0 ? (
           <ReactECharts 
+            ref={echartsRef}
             option={chartOption} 
             notMerge={true}
             style={{ height: '100%', width: '100%', minHeight: '200px' }}
             onEvents={{
-              click: handleChartEvents
+              click: handleChartEvents,
+              // 阻止滚轮事件，防止图表缩放
+              mousewheel: (e: any) => {
+                if (e.event) {
+                  e.event.stopPropagation();
+                  e.event.preventDefault();
+                }
+                return false;
+              },
+              // 也处理 wheel 事件（现代浏览器）
+              wheel: (e: any) => {
+                if (e.event) {
+                  e.event.stopPropagation();
+                  e.event.preventDefault();
+                }
+                return false;
+              }
             }}
           />
         ) : (
@@ -203,4 +226,16 @@ export function ChartContainer({
     </div>
   );
 }
+
+// 使用 memo 优化，避免不必要的重新渲染
+export const ChartContainer = memo(ChartContainerComponent, (prevProps, nextProps) => {
+  return (
+    prevProps.chartOption === nextProps.chartOption &&
+    prevProps.containerReady === nextProps.containerReady &&
+    prevProps.isInMultiColumn === nextProps.isInMultiColumn &&
+    prevProps.height === nextProps.height &&
+    prevProps.localHeight === nextProps.localHeight &&
+    prevProps.isResizing === nextProps.isResizing
+  );
+});
 

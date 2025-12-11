@@ -144,7 +144,16 @@ function ChartDataComponent({
     containerWidth,
   ]);
 
-  // 处理图表事件
+  // 稳定 editing 方法的引用
+  const startEditingYearRef = useRef(editing.startEditingYear);
+  const startEditingYAxisRef = useRef(editing.startEditingYAxis);
+  
+  useEffect(() => {
+    startEditingYearRef.current = editing.startEditingYear;
+    startEditingYAxisRef.current = editing.startEditingYAxis;
+  }, [editing.startEditingYear, editing.startEditingYAxis]);
+
+  // 处理图表事件 - 使用 ref 来避免依赖 editing 对象
   const handleChartEvents = useCallback((params: any) => {
     if (params.componentType === 'title') {
       const titleText = `${metricName} (${config.localStartYear}-${config.localEndYear})`;
@@ -155,9 +164,9 @@ function ChartDataComponent({
         const titleWidth = params.offsetX || 0;
         const titleCenter = titleWidth / 2;
         if (params.offsetX < titleCenter) {
-          editing.startEditingYear('startYear');
+          startEditingYearRef.current('startYear');
         } else {
-          editing.startEditingYear('endYear');
+          startEditingYearRef.current('endYear');
         }
       } else {
         setShowConfigDialog(true);
@@ -166,10 +175,10 @@ function ChartDataComponent({
     }
     
     if (params.componentType === 'yAxis') {
-      editing.startEditingYAxis();
+      startEditingYAxisRef.current();
       return;
     }
-  }, [metricName, config.localStartYear, config.localEndYear, editing]);
+  }, [metricName, config.localStartYear, config.localEndYear]);
 
   // 处理高度调整
   const handleResizeMouseDown = useCallback((e: React.MouseEvent) => {

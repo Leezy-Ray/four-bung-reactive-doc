@@ -45,8 +45,6 @@ export default function MultiColumnLayout({
   // 拖动时的临时高度（用于实时视觉反馈，不触发 onConfigUpdate）
   const [localHeight, setLocalHeight] = useState<string | null>(null);
   const localHeightRef = useRef<string | null>(null);
-  // 跟踪每个单元格的悬停状态
-  const [hoveredCells, setHoveredCells] = useState<Set<string>>(new Set());
   // 跟踪整个容器的悬停状态
   const [isContainerHovered, setIsContainerHovered] = useState(false);
   // 删除确认对话框状态
@@ -618,6 +616,8 @@ export default function MultiColumnLayout({
             ) : (
               // 有内容的列：显示内容
               <div
+                className="cell-content-container"
+                data-cell-container={cellId}
                 style={{
                   width: '100%',
                   height: '100%',
@@ -625,50 +625,6 @@ export default function MultiColumnLayout({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                }}
-                onMouseEnter={(e) => {
-                  // 如果事件来自图表内部，不处理（避免触发重新渲染）
-                  const target = e.target as HTMLElement;
-                  if (target.closest('.bg-white.p-4.rounded-lg.shadow') || 
-                      target.closest('.echarts-for-react') ||
-                      item?.type === 'chart') {
-                    // 图表相关的 hover 事件，不更新状态，避免重新渲染
-                    return;
-                  }
-                  setHoveredCells(prev => {
-                    if (prev.has(cellId)) {
-                      return prev; // 如果已经在 Set 中，不创建新的 Set
-                    }
-                    const newSet = new Set(prev);
-                    newSet.add(cellId);
-                    return newSet;
-                  });
-                }}
-                onMouseLeave={(e) => {
-                  // 如果事件来自图表内部，不处理
-                  const target = e.target as HTMLElement;
-                  if (target.closest('.bg-white.p-4.rounded-lg.shadow') || 
-                      target.closest('.echarts-for-react') ||
-                      item?.type === 'chart') {
-                    return;
-                  }
-                  // 检查鼠标是否真的离开了容器，还是只是移动到了子元素中
-                  const relatedTarget = e.relatedTarget as Node | null;
-                  const currentTarget = e.currentTarget;
-                  
-                  // 如果 relatedTarget 是 null 或者是 currentTarget 的子元素，不更新状态
-                  if (relatedTarget && currentTarget.contains(relatedTarget)) {
-                    return;
-                  }
-                  
-                  setHoveredCells(prev => {
-                    if (!prev.has(cellId)) {
-                      return prev; // 如果不在 Set 中，不创建新的 Set
-                    }
-                    const newSet = new Set(prev);
-                    newSet.delete(cellId);
-                    return newSet;
-                  });
                 }}
               >
                 {item.type === 'image' && (
@@ -685,6 +641,7 @@ export default function MultiColumnLayout({
                     />
                     {editable && (
                       <button
+                        className="cell-delete-button"
                         onClick={(e) => handleRemove(cellId, e)}
                         style={{
                           position: 'absolute',
@@ -702,8 +659,6 @@ export default function MultiColumnLayout({
                           alignItems: 'center',
                           justifyContent: 'center',
                           transition: 'opacity 0.2s',
-                          opacity: hoveredCells.has(cellId) ? 1 : 0,
-                          pointerEvents: hoveredCells.has(cellId) ? 'auto' : 'none',
                         }}
                       >
                         ×
@@ -713,6 +668,7 @@ export default function MultiColumnLayout({
                 )}
                 {item.type === 'chart' && (
                   <div 
+                    className="cell-content-container"
                     ref={(el) => {
                       if (el) {
                         chartRefs.current.set(cellId, el);
@@ -727,12 +683,6 @@ export default function MultiColumnLayout({
                       overflow: 'hidden',
                       display: 'flex',
                       flexDirection: 'column',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.stopPropagation(); // 阻止事件冒泡到单元格，避免触发 hoveredCells 更新
-                    }}
-                    onMouseLeave={(e) => {
-                      e.stopPropagation(); // 阻止事件冒泡到单元格，避免触发 hoveredCells 更新
                     }}
                   >
                     <div style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
@@ -749,6 +699,7 @@ export default function MultiColumnLayout({
                     </div>
                     {editable && (
                       <button
+                        className="cell-delete-button"
                         onClick={(e) => handleRemove(cellId, e)}
                         style={{
                           position: 'absolute',
@@ -767,8 +718,6 @@ export default function MultiColumnLayout({
                           justifyContent: 'center',
                           zIndex: 10,
                           transition: 'opacity 0.2s',
-                          opacity: hoveredCells.has(cellId) ? 1 : 0,
-                          pointerEvents: hoveredCells.has(cellId) ? 'auto' : 'none',
                         }}
                       >
                         ×

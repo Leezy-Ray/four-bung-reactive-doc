@@ -272,7 +272,7 @@ function ChartDataContent() {
     
     return {
       title: {
-        text: `${metricName} (${startYear}-${endYear})`,
+        text: `${metricName}`,
         left: 'center'
       },
       tooltip: {
