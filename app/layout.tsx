@@ -3,7 +3,7 @@ import { Providers } from "@/components/providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Next.js Database Demo",
+  title: "四邦实时共享文档",
   description: "A demonstration of database integration with Next.js",
 };
 

@@ -16,6 +16,7 @@ interface GenerateChartOptionParams {
   localYAxisMax: string;
   editingField: EditingField;
   allDailyDataRef: React.MutableRefObject<Record<string, Array<DailyDataItem | null>>>;
+  containerWidth?: number;
 }
 
 /**
@@ -116,6 +117,7 @@ export function generateChartOption({
   localYAxisMax,
   editingField,
   allDailyDataRef,
+  containerWidth,
 }: GenerateChartOptionParams) {
   const colors = ['#5470C6', '#91CC75', '#FAC858', '#EE6666', '#73C0DE'];
   
@@ -173,7 +175,9 @@ export function generateChartOption({
       textStyle: {
         cursor: 'pointer',
         color: '#333',
-        fontSize: 16
+        fontSize: 16,
+        overflow: 'break',
+        width: containerWidth ? Math.max(200, containerWidth * 0.85) : undefined
       },
       triggerEvent: true,
       rich: {

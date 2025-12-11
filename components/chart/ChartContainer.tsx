@@ -6,7 +6,9 @@
 
 'use client';
 
+import { useState } from 'react';
 import ReactECharts from 'echarts-for-react';
+import DeleteConfirmDialog from '@/components/DeleteConfirmDialog';
 import type { DailyDataItem } from '@/types/chart';
 
 interface ChartContainerProps {
@@ -38,6 +40,9 @@ export function ChartContainer({
   handleChartEvents,
   onDelete,
 }: ChartContainerProps) {
+  const [isHovered, setIsHovered] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
   return (
     <div 
       ref={containerRef}
@@ -51,6 +56,23 @@ export function ChartContainer({
         height: isInMultiColumn ? '100%' : (localHeight || height),
         minHeight: isInMultiColumn ? '100%' : (localHeight || height),
       }}
+      onMouseEnter={(e) => {
+        e.stopPropagation(); // 阻止事件冒泡到父元素
+        setIsHovered(true);
+      }}
+      onMouseLeave={(e) => {
+        e.stopPropagation(); // 阻止事件冒泡到父元素
+        // 检查鼠标是否真的离开了容器，还是只是移动到了子元素中
+        const relatedTarget = e.relatedTarget as Node | null;
+        const currentTarget = e.currentTarget;
+        
+        // 如果 relatedTarget 是 null 或者是 currentTarget 的子元素，不更新状态
+        if (relatedTarget && currentTarget.contains(relatedTarget)) {
+          return;
+        }
+        
+        setIsHovered(false);
+      }}
     >
       {/* 删除按钮 */}
       {onDelete && (
@@ -58,9 +80,7 @@ export function ChartContainer({
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            if (window.confirm('确定要删除此图表吗？')) {
-              onDelete();
-            }
+            setShowDeleteConfirm(true);
           }}
           onMouseDown={(e) => {
             e.preventDefault();
@@ -83,7 +103,9 @@ export function ChartContainer({
             zIndex: 300,
             fontSize: '16px',
             lineHeight: '1',
-            transition: 'background-color 0.2s',
+            transition: 'opacity 0.2s, background-color 0.2s',
+            opacity: isHovered ? 1 : 0,
+            pointerEvents: isHovered ? 'auto' : 'none',
           }}
           onMouseEnter={(e) => {
             e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.8)';
@@ -164,6 +186,20 @@ export function ChartContainer({
           />
         </div>
       )}
+      
+      {/* 删除确认对话框 */}
+      <DeleteConfirmDialog
+        show={showDeleteConfirm}
+        itemTitle="图表"
+        hasChildren={false}
+        onConfirm={() => {
+          setShowDeleteConfirm(false);
+          if (onDelete) {
+            onDelete();
+          }
+        }}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </div>
   );
 }

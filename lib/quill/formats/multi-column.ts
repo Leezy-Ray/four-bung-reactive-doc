@@ -398,6 +398,31 @@ export class MultiColumnBlot extends BlockEmbed {
             (quill as any).update('user');
           }
         },
+        onRemove: editable ? () => {
+          // 删除整个多列布局
+          if (quill && domNode) {
+            try {
+              // 找到当前 Blot 在 Quill 中的索引
+              const blot = (quill as any).scroll.find(domNode, true);
+              if (blot) {
+                const blotIndex = blot.offset((quill as any).scroll);
+                if (blotIndex !== null && blotIndex !== undefined && blotIndex >= 0) {
+                  // 删除这个 blot（BlockEmbed 的长度通常是 1）
+                  quill.deleteText(blotIndex, 1, 'user');
+                  
+                  // 如果删除后还有内容，将光标设置到删除位置
+                  const length = quill.getLength();
+                  if (length > 1) {
+                    const newIndex = Math.min(blotIndex, length - 1);
+                    quill.setSelection(newIndex, 0, 'user');
+                  }
+                }
+              }
+            } catch (error) {
+              console.warn('MultiColumnBlot: Error removing layout', error);
+            }
+          }
+        } : undefined,
       });
 
       // 如果 root 已存在，直接更新；否则创建新的 root

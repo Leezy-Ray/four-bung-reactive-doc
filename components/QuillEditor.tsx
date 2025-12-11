@@ -65,7 +65,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
     const [showChartDialog, setShowChartDialog] = useState(false);
     const [showMultiColumnDialog, setShowMultiColumnDialog] = useState(false);
     const [showFileUploadDialog, setShowFileUploadDialog] = useState(false);
-    const [isTocExpanded, setIsTocExpanded] = useState(true);
+    const [isTocExpanded, setIsTocExpanded] = useState(false);
     const [multiColumnEditConfig, setMultiColumnEditConfig] = useState<{
       columns: number;
       rows: number;
@@ -740,9 +740,14 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                   // 插入多列布局
                   quill.insertEmbed(index, 'multiColumn', config, 'user');
                   
-                  // 移动光标到插入位置之后
+                  // 移动光标到插入位置之后第一行（避免被 border 和 shadow 遮挡）
+                 
                   setTimeout(() => {
-                    quill.setSelection(index + 1, 0, 'user');
+                    const afterIndex = index + 1;
+                    // 插入两个换行符
+                    quill.insertText(afterIndex, '\n', 'user');
+                    // 将光标移动到第二个换行符之后
+                    quill.setSelection(afterIndex + 1, 0, 'user');
                   }, 0);
                 }
                 

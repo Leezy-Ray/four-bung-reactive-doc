@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 
 interface MultiColumnConfigDialogProps {
   /**
@@ -67,6 +67,8 @@ export default function MultiColumnConfigDialog({
   const [columnsInput, setColumnsInput] = useState(String(initialConfig?.columns || 2));
   const [rowsInput, setRowsInput] = useState(String(initialConfig?.rows || 1));
   const dialogRef = useRef<HTMLDivElement>(null);
+  const columnsInputRef = useRef<HTMLInputElement>(null);
+  const rowsInputRef = useRef<HTMLInputElement>(null);
   const [dialogPosition, setDialogPosition] = useState({ x: 0, y: 0 });
 
   // 当对话框打开时，重置或加载状态
@@ -105,6 +107,21 @@ export default function MultiColumnConfigDialog({
     }
   }, [open, position, centerMode]);
 
+  // 统一的插入处理函数，使用最新的输入值
+  const handleInsert = useCallback(() => {
+    const columnsNumValue = parseInt(columnsInput);
+    const validColumns = (!isNaN(columnsNumValue) && columnsNumValue >= 1 && columnsNumValue <= 6) ? columnsNumValue : 2;
+    const rowsNumValue = parseInt(rowsInput);
+    const validRows = (!isNaN(rowsNumValue) && rowsNumValue >= 1 && rowsNumValue <= 10) ? rowsNumValue : 1;
+    
+    onInsert({
+      columns: validColumns,
+      rows: validRows,
+      height: config.height,
+    });
+    onClose();
+  }, [columnsInput, rowsInput, config, onInsert, onClose]);
+
   // 点击外部关闭
   useEffect(() => {
     if (!open) return;
@@ -124,30 +141,106 @@ export default function MultiColumnConfigDialog({
     };
   }, [open]);
 
-  // ESC 键关闭
+  // 为输入框和对话框容器添加原生键盘事件监听器（确保能捕获到事件）
   useEffect(() => {
     if (!open) return;
 
-    const handleEscape = (event: KeyboardEvent) => {
+    let cleanup: (() => void) | null = null;
+
+    // 使用 setTimeout 确保 DOM 已经渲染，ref 已经设置
+    const timeoutId = setTimeout(() => {
+      const handleInputKeyDown = (event: KeyboardEvent) => {
+        const target = event.target as HTMLElement;
+        const columnsInput = columnsInputRef.current;
+        const rowsInput = rowsInputRef.current;
+
+        // 检查是否是我们的输入框（通过多种方式）
+        const isOurInput = target === columnsInput || 
+                          target === rowsInput ||
+                          (target?.tagName === 'INPUT' && 
+                           dialogRef.current?.contains(target));
+
+        if (event.key === 'Enter' && isOurInput) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          // 使用 setTimeout 确保在事件处理完成后执行
+          setTimeout(() => {
+            handleInsert();
+          }, 0);
+        }
+      };
+
+      const columnsInput = columnsInputRef.current;
+      const rowsInput = rowsInputRef.current;
+      const dialog = dialogRef.current;
+
+      // 在对话框容器上添加监听器（捕获阶段，最早处理）
+      if (dialog) {
+        dialog.addEventListener('keydown', handleInputKeyDown, true);
+      }
+
+      // 在输入框上添加监听器（捕获阶段）
+      if (columnsInput) {
+        columnsInput.addEventListener('keydown', handleInputKeyDown, true);
+      }
+      if (rowsInput) {
+        rowsInput.addEventListener('keydown', handleInputKeyDown, true);
+      }
+
+      // 在 window 上添加监听器（最早期捕获）
+      window.addEventListener('keydown', handleInputKeyDown, true);
+
+      // 保存清理函数
+      cleanup = () => {
+        if (dialog) {
+          dialog.removeEventListener('keydown', handleInputKeyDown, true);
+        }
+        if (columnsInput) {
+          columnsInput.removeEventListener('keydown', handleInputKeyDown, true);
+        }
+        if (rowsInput) {
+          rowsInput.removeEventListener('keydown', handleInputKeyDown, true);
+        }
+        window.removeEventListener('keydown', handleInputKeyDown, true);
+      };
+    }, 0);
+
+    return () => {
+      clearTimeout(timeoutId);
+      if (cleanup) {
+        cleanup();
+      }
+    };
+  }, [open, handleInsert]);
+
+  // ESC 键关闭，Enter 键插入（作为后备方案）
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyboard = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
+      } else if (event.key === 'Enter') {
+        // 如果焦点不在输入框上，或者输入框的 onKeyDown 没有处理，这里作为后备
+        const activeElement = document.activeElement;
+        const isInputFocused = activeElement && (
+          activeElement === columnsInputRef.current || 
+          activeElement === rowsInputRef.current
+        );
+        
+        if (!isInputFocused) {
+          event.preventDefault();
+          handleInsert();
+        }
       }
     };
 
-    document.addEventListener('keydown', handleEscape);
+    document.addEventListener('keydown', handleKeyboard);
     return () => {
-      document.removeEventListener('keydown', handleEscape);
+      document.removeEventListener('keydown', handleKeyboard);
     };
-  }, [open]);
-
-  const handleInsert = () => {
-    onInsert({
-      columns: config.columns,
-      rows: config.rows,
-      height: config.height,
-    });
-    onClose();
-  };
+  }, [open, onClose, handleInsert]);
 
   if (!open) return null;
 
@@ -178,6 +271,7 @@ export default function MultiColumnConfigDialog({
             列数:
           </label>
           <input
+            ref={columnsInputRef}
             type="number"
             min="1"
             max="6"
@@ -189,6 +283,13 @@ export default function MultiColumnConfigDialog({
               const numValue = parseInt(value);
               if (!isNaN(numValue) && numValue >= 1 && numValue <= 6) {
                 setConfig(prev => ({ ...prev, columns: numValue }));
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                handleInsert();
               }
             }}
             onBlur={(e) => {
@@ -218,6 +319,7 @@ export default function MultiColumnConfigDialog({
             行数:
           </label>
           <input
+            ref={rowsInputRef}
             type="number"
             min="1"
             max="10"
@@ -229,6 +331,13 @@ export default function MultiColumnConfigDialog({
               const numValue = parseInt(value);
               if (!isNaN(numValue) && numValue >= 1 && numValue <= 10) {
                 setConfig(prev => ({ ...prev, rows: numValue }));
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                handleInsert();
               }
             }}
             onBlur={(e) => {

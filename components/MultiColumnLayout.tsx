@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import ChartDataComponent from '@/components/ChartData';
 import ChartConfigDialog from '@/components/ChartConfigDialog';
+import DeleteConfirmDialog from '@/components/DeleteConfirmDialog';
 import type { MultiColumnValue } from '@/lib/quill/formats/multi-column';
 
 interface MultiColumnLayoutProps {
@@ -15,6 +16,7 @@ interface MultiColumnLayoutProps {
   onItemRemove: (cellId: string) => void;
   onConfigUpdate?: (config: { columns: number; rows: number; height: string }) => void;
   onEditConfig?: (config: { columns: number; rows: number; height: string }) => void;
+  onRemove?: () => void;
   quillInstance?: any;
 }
 
@@ -28,6 +30,7 @@ export default function MultiColumnLayout({
   onItemRemove,
   onConfigUpdate,
   onEditConfig,
+  onRemove,
   quillInstance,
 }: MultiColumnLayoutProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -42,6 +45,12 @@ export default function MultiColumnLayout({
   // 拖动时的临时高度（用于实时视觉反馈，不触发 onConfigUpdate）
   const [localHeight, setLocalHeight] = useState<string | null>(null);
   const localHeightRef = useRef<string | null>(null);
+  // 跟踪每个单元格的悬停状态
+  const [hoveredCells, setHoveredCells] = useState<Set<string>>(new Set());
+  // 跟踪整个容器的悬停状态
+  const [isContainerHovered, setIsContainerHovered] = useState(false);
+  // 删除确认对话框状态
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   // 计算每列的宽度和每行的高度
   const columnWidth = `${100 / columns}%`;
@@ -384,10 +393,16 @@ export default function MultiColumnLayout({
           gridTemplateRows: `repeat(${rows}, ${localHeight || height})`,
           width: '100%',
           gap: '8px',
-          padding: '8px',
+          padding: '12px',
           boxSizing: 'border-box',
           position: 'relative',
+          border: '1px solid #e5e7eb',
+          borderRadius: '8px',
+          backgroundColor: '#ffffff',
+          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
         }}
+        onMouseEnter={() => setIsContainerHovered(true)}
+        onMouseLeave={() => setIsContainerHovered(false)}
       >
         {/* 编辑配置按钮 */}
         {editable && onEditConfig && (
@@ -415,6 +430,9 @@ export default function MultiColumnLayout({
               justifyContent: 'center',
               zIndex: 100,
               boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
+              transition: 'opacity 0.2s, background-color 0.2s',
+              opacity: isContainerHovered ? 1 : 0,
+              pointerEvents: isContainerHovered ? 'auto' : 'none',
             }}
             title="编辑配置"
             onMouseEnter={(e) => {
@@ -425,6 +443,52 @@ export default function MultiColumnLayout({
             }}
           >
             ⚙️
+          </button>
+        )}
+        
+        {/* 删除按钮 */}
+        {editable && onRemove && (
+          <button
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setShowDeleteConfirm(true);
+            }}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            style={{
+              position: 'absolute',
+              top: '4px',
+              right: '4px',
+              width: '20px',
+              height: '20px',
+              borderRadius: '50%',
+              border: 'none',
+              backgroundColor: 'rgba(0, 0, 0, 0.5)',
+              color: 'white',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 100,
+              fontSize: '14px',
+              lineHeight: '1',
+              transition: 'opacity 0.2s, background-color 0.2s',
+              opacity: isContainerHovered ? 1 : 0,
+              pointerEvents: isContainerHovered ? 'auto' : 'none',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.8)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
+            }}
+            title="删除多列布局"
+            aria-label="删除多列布局"
+          >
+            ×
           </button>
         )}
         {Array.from({ length: totalCells }).map((_, cellIndex) => {
@@ -441,15 +505,16 @@ export default function MultiColumnLayout({
               key={cellIndex}
               style={{
                 position: 'relative',
-                border: editable ? '2px dashed #ccc' : 'none',
-                borderRadius: '4px',
+                border: editable ? '1px dashed #d1d5db' : '1px solid #f3f4f6',
+                borderRadius: '6px',
                 height: '100%',
                 minHeight: 0,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: isEmpty ? '#f9f9f9' : 'transparent',
+                backgroundColor: isEmpty ? '#f9fafb' : '#ffffff',
                 overflow: 'hidden',
+                transition: 'border-color 0.2s, background-color 0.2s',
               }}
           >
             {isEmpty ? (
@@ -561,6 +626,50 @@ export default function MultiColumnLayout({
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
+                onMouseEnter={(e) => {
+                  // 如果事件来自图表内部，不处理（避免触发重新渲染）
+                  const target = e.target as HTMLElement;
+                  if (target.closest('.bg-white.p-4.rounded-lg.shadow') || 
+                      target.closest('.echarts-for-react') ||
+                      item?.type === 'chart') {
+                    // 图表相关的 hover 事件，不更新状态，避免重新渲染
+                    return;
+                  }
+                  setHoveredCells(prev => {
+                    if (prev.has(cellId)) {
+                      return prev; // 如果已经在 Set 中，不创建新的 Set
+                    }
+                    const newSet = new Set(prev);
+                    newSet.add(cellId);
+                    return newSet;
+                  });
+                }}
+                onMouseLeave={(e) => {
+                  // 如果事件来自图表内部，不处理
+                  const target = e.target as HTMLElement;
+                  if (target.closest('.bg-white.p-4.rounded-lg.shadow') || 
+                      target.closest('.echarts-for-react') ||
+                      item?.type === 'chart') {
+                    return;
+                  }
+                  // 检查鼠标是否真的离开了容器，还是只是移动到了子元素中
+                  const relatedTarget = e.relatedTarget as Node | null;
+                  const currentTarget = e.currentTarget;
+                  
+                  // 如果 relatedTarget 是 null 或者是 currentTarget 的子元素，不更新状态
+                  if (relatedTarget && currentTarget.contains(relatedTarget)) {
+                    return;
+                  }
+                  
+                  setHoveredCells(prev => {
+                    if (!prev.has(cellId)) {
+                      return prev; // 如果不在 Set 中，不创建新的 Set
+                    }
+                    const newSet = new Set(prev);
+                    newSet.delete(cellId);
+                    return newSet;
+                  });
+                }}
               >
                 {item.type === 'image' && (
                   <div style={{ width: '100%', height: '100%', position: 'relative' }}>
@@ -592,6 +701,9 @@ export default function MultiColumnLayout({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
+                          transition: 'opacity 0.2s',
+                          opacity: hoveredCells.has(cellId) ? 1 : 0,
+                          pointerEvents: hoveredCells.has(cellId) ? 'auto' : 'none',
                         }}
                       >
                         ×
@@ -616,9 +728,16 @@ export default function MultiColumnLayout({
                       display: 'flex',
                       flexDirection: 'column',
                     }}
+                    onMouseEnter={(e) => {
+                      e.stopPropagation(); // 阻止事件冒泡到单元格，避免触发 hoveredCells 更新
+                    }}
+                    onMouseLeave={(e) => {
+                      e.stopPropagation(); // 阻止事件冒泡到单元格，避免触发 hoveredCells 更新
+                    }}
                   >
                     <div style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
                       <ChartDataComponent
+                        key={`chart-${cellId}-${item.data.metricId}`}
                         metricId={item.data.metricId || 0}
                         startYear={item.data.startYear}
                         endYear={item.data.endYear}
@@ -647,6 +766,9 @@ export default function MultiColumnLayout({
                           alignItems: 'center',
                           justifyContent: 'center',
                           zIndex: 10,
+                          transition: 'opacity 0.2s',
+                          opacity: hoveredCells.has(cellId) ? 1 : 0,
+                          pointerEvents: hoveredCells.has(cellId) ? 'auto' : 'none',
                         }}
                       >
                         ×
@@ -703,6 +825,20 @@ export default function MultiColumnLayout({
         </div>
       )}
       </div>
+      
+      {/* 删除确认对话框 */}
+      <DeleteConfirmDialog
+        show={showDeleteConfirm}
+        itemTitle="多列布局"
+        hasChildren={false}
+        onConfirm={() => {
+          setShowDeleteConfirm(false);
+          if (onRemove) {
+            onRemove();
+          }
+        }}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </>
   );
 }

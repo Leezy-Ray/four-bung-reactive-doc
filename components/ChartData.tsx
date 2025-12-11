@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState, useMemo, useCallback, useRef } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect, memo } from 'react';
 import ChartConfigDialog from './ChartConfigDialog';
 import { ChartContainer } from './chart/ChartContainer';
 import { ChartEditDialog } from './chart/ChartEditDialog';
@@ -20,7 +20,7 @@ import { generateChartOption } from '@/utils/chartOptionGenerator';
 import type { ChartDataProps } from '@/types/chart';
 import type { DailyDataItem } from '@/types/chart';
 
-export default function ChartDataComponent({
+function ChartDataComponent({
   metricId,
   startYear = '2021',
   endYear = '2025',
@@ -85,6 +85,39 @@ export default function ChartDataComponent({
   // 数据引用（用于 tooltip formatter）
   const allDailyDataRef = useRef<Record<string, Array<DailyDataItem | null>>>({});
 
+  // 容器宽度跟踪
+  const [containerWidth, setContainerWidth] = useState<number | undefined>(undefined);
+
+  // 监听容器宽度变化
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const updateWidth = () => {
+      if (container.clientWidth > 0) {
+        setContainerWidth(container.clientWidth);
+      }
+    };
+
+    // 初始设置
+    updateWidth();
+
+    // 使用 ResizeObserver 监听宽度变化
+    const resizeObserver = new ResizeObserver(() => {
+      updateWidth();
+    });
+
+    resizeObserver.observe(container);
+
+    // 也监听窗口大小变化
+    window.addEventListener('resize', updateWidth);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', updateWidth);
+    };
+  }, [containerRef, containerReady]);
+
   // 生成图表配置
   const chartOption = useMemo(() => {
     if (!chartData) return {};
@@ -98,6 +131,7 @@ export default function ChartDataComponent({
       localYAxisMax: config.localYAxisMax,
       editingField: editing.editingField,
       allDailyDataRef,
+      containerWidth,
     });
   }, [
     chartData,
@@ -107,6 +141,7 @@ export default function ChartDataComponent({
     config.localYAxisMin,
     config.localYAxisMax,
     editing.editingField,
+    containerWidth,
   ]);
 
   // 处理图表事件
@@ -231,3 +266,16 @@ export default function ChartDataComponent({
     </>
   );
 }
+
+// 使用 React.memo 优化，避免不必要的重新渲染
+export default memo(ChartDataComponent, (prevProps, nextProps) => {
+  // 自定义比较函数，只有当关键 props 改变时才重新渲染
+  return (
+    prevProps.metricId === nextProps.metricId &&
+    prevProps.startYear === nextProps.startYear &&
+    prevProps.endYear === nextProps.endYear &&
+    prevProps.yAxisMin === nextProps.yAxisMin &&
+    prevProps.yAxisMax === nextProps.yAxisMax &&
+    prevProps.height === nextProps.height
+  );
+});

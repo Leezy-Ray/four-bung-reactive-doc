@@ -207,7 +207,7 @@ export default function SlashCommandTooltip({
             }
 
             // 计算 '/' 字符的实际位置
-            // 插入文本后，光标在 currentRange.index
+            // 插入文本后，光标在 currentRange.index（这个索引包括 BlockEmbed）
             // 如果插入的是单个字符 '/'，那么 '/' 的位置就是 currentRange.index - 1
             // 如果插入的是 "abc/def"，slashIndex 是 3，那么 '/' 的位置是 currentRange.index - (text.length - slashIndex - 1)
             // 简化：actualSlashIndex = currentRange.index - text.length + slashIndex
@@ -235,11 +235,130 @@ export default function SlashCommandTooltip({
               // 再次验证
               const charAtPosition = quillInstance.getText(actualSlashIndex, 1);
               if (charAtPosition === '/') {
-                // 检查 '/' 是否在行首（前面是换行符或文档开始）
-                const textBeforeSlash = actualSlashIndex > 0 
-                  ? quillInstance.getText(actualSlashIndex - 1, 1) 
-                  : '';
-                const isAtLineStart = actualSlashIndex === 0 || textBeforeSlash === '\n';
+                // 检查 '/' 是否在行首
+                // 使用 Delta 来检查，这样可以正确处理 BlockEmbed
+                const isAtLineStart = (() => {
+                  if (actualSlashIndex === 0) {
+                    return true; // 文档开始
+                  }
+                  
+                  try {
+                    // 方法1：简单检查文本（快速）
+                    const textBeforeSlash = quillInstance.getText(actualSlashIndex - 1, 1);
+                    if (textBeforeSlash === '\n') {
+                      return true;
+                    }
+                    // 如果前面是空字符串，可能是 BlockEmbed，需要进一步检查
+                    if (textBeforeSlash === '') {
+                      // 继续使用 Delta 检查
+                    } else {
+                      // 前面有文本但不是换行符，不在行首
+                      return false;
+                    }
+                    
+                    // 方法2：如果文本检查失败，使用 Delta 检查（处理 BlockEmbed 情况）
+                    // 获取完整的 Delta 内容
+                    const contents = quillInstance.getContents();
+                    const ops = contents.ops || [];
+                    
+                    // 计算文本索引对应的 Delta 位置
+                    // 遍历 Delta 操作，找到包含 '/' 的操作
+                    // 注意：需要直接查找包含 '/' 字符的操作，而不是通过文本索引计算
+                    let foundOpIndex = -1;
+                    let relativeIndex = -1;
+                    
+                    // 方法：直接查找包含 '/' 字符的操作
+                    for (let i = 0; i < ops.length; i++) {
+                      const op = ops[i];
+                      const insert = op.insert;
+                      
+                      if (typeof insert === 'string' && insert.includes('/')) {
+                        // 找到包含 '/' 的操作
+                        foundOpIndex = i;
+                        relativeIndex = insert.indexOf('/');
+                        break;
+                      }
+                    }
+                    
+                    // 如果直接查找失败，使用文本索引方法（fallback）
+                    if (foundOpIndex === -1) {
+                      let textCount = 0; // 文本字符计数（不包括 BlockEmbed）
+                      
+                      for (let i = 0; i < ops.length; i++) {
+                        const op = ops[i];
+                        const insert = op.insert;
+                        
+                        if (typeof insert === 'string') {
+                          // 文本操作
+                          const textLength = insert.length;
+                          
+                          // 检查目标文本索引是否在当前操作中
+                          if (textCount <= actualSlashIndex && actualSlashIndex < textCount + textLength) {
+                            // 找到包含 '/' 的操作
+                            foundOpIndex = i;
+                            relativeIndex = actualSlashIndex - textCount;
+                            break;
+                          }
+                          
+                          textCount += textLength;
+                        } else if (insert && typeof insert === 'object') {
+                          // BlockEmbed 操作（不占用文本位置，跳过）
+                          // textCount 不变
+                        }
+                      }
+                    }
+                    
+                    // 如果找到了包含 '/' 的操作
+                    if (foundOpIndex >= 0) {
+                      const op = ops[foundOpIndex];
+                      const insert = op.insert;
+                      
+                      if (typeof insert === 'string') {
+                        // 如果 '/' 是字符串的第一个字符
+                        if (relativeIndex === 0) {
+                          // 检查前一个操作
+                          if (foundOpIndex > 0) {
+                            // 向前查找，跳过可能的其他文本操作，找到 BlockEmbed 或换行符
+                            for (let j = foundOpIndex - 1; j >= 0; j--) {
+                              const prevOp = ops[j];
+                              const prevInsert = prevOp.insert;
+                              
+                              if (typeof prevInsert === 'string') {
+                                // 如果前一个操作是字符串，检查是否以换行符结尾
+                                if (prevInsert.endsWith('\n')) {
+                                  return true;
+                                }
+                                // 如果前一个操作不是换行符，继续向前查找
+                                // 可能是用户刚输入的其他字符，需要继续查找
+                                continue;
+                              } else if (prevInsert && typeof prevInsert === 'object') {
+                                // 前一个操作是 BlockEmbed（chart 或 multiColumn）
+                                // BlockEmbed 后面通常跟着换行符，所以是在行首
+                                return true;
+                              }
+                            }
+                            // 如果向前查找完所有操作都没找到 BlockEmbed 或换行符，不在行首
+                            return false;
+                          }
+                          // 如果到达第一个操作，在行首
+                          return foundOpIndex === 0;
+                        } else {
+                          // '/' 不是第一个字符，检查前面的字符是否是换行符
+                          return insert[relativeIndex - 1] === '\n';
+                        }
+                      }
+                    }
+                    
+                    // 如果没找到匹配的操作，返回 false
+                    return false;
+                  } catch (e) {
+                    // 如果出错，使用简单的文本检查方法
+                    const textBeforeSlash = actualSlashIndex > 0 
+                      ? quillInstance.getText(actualSlashIndex - 1, 1) 
+                      : '';
+                    return textBeforeSlash === '\n';
+                  }
+                })();
 
                 // 如果 '/' 在行首，显示 tooltip
                 if (isAtLineStart) {
