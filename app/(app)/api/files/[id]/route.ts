@@ -2,9 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db/queries';
 import { files } from '@/lib/db/schema';
 import { eq } from 'drizzle-orm';
-import { readFile } from 'fs/promises';
-import { join } from 'path';
-import { existsSync } from 'fs';
 
 // GET - 获取文件信息或下载文件
 export async function GET(
@@ -38,28 +35,44 @@ export async function GET(
 
     const fileRecord = fileRecords[0];
 
-    // 检查查询参数，决定是返回文件信息还是下载文件
+    // 检查查询参数，决定是返回文件信息、下载文件还是预览文件
     const { searchParams } = new URL(request.url);
     const download = searchParams.get('download') === 'true';
+    const preview = searchParams.get('preview') === 'true';
+
+    // 从数据库读取文件内容
+    if (!fileRecord.fileContent) {
+      // 如果没有文件内容，可能是旧数据
+      return NextResponse.json(
+        { success: false, error: 'File content not found in database' },
+        { status: 404 }
+      );
+    }
+
+    // fileContent是Base64编码的字符串，需要解码为Buffer
+    const fileBuffer = Buffer.from(fileRecord.fileContent, 'base64');
 
     if (download) {
-      // 下载文件
-      const filePath = join(process.cwd(), 'public', fileRecord.filePath);
-      
-      if (!existsSync(filePath)) {
-        return NextResponse.json(
-          { success: false, error: 'File not found on server' },
-          { status: 404 }
-        );
-      }
-
-      const fileBuffer = await readFile(filePath);
-      
+      // 下载模式：设置attachment头
       return new NextResponse(fileBuffer, {
         headers: {
           'Content-Type': fileRecord.mimeType || fileRecord.fileType || 'application/octet-stream',
           'Content-Disposition': `attachment; filename="${encodeURIComponent(fileRecord.fileName)}"`,
           'Content-Length': fileRecord.fileSize.toString(),
+        },
+      });
+    } else if (preview) {
+      // 预览模式：返回文件内容，不设置attachment头，允许浏览器预览
+      // 添加 CORS 头，允许 kkFileView 访问
+      return new NextResponse(fileBuffer, {
+        headers: {
+          'Content-Type': fileRecord.mimeType || fileRecord.fileType || 'application/octet-stream',
+          'Content-Disposition': `inline; filename="${encodeURIComponent(fileRecord.fileName)}"`,
+          'Content-Length': fileRecord.fileSize.toString(),
+          'Cache-Control': 'public, max-age=3600',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type',
         },
       });
     } else {
@@ -78,12 +91,23 @@ export async function GET(
       });
     }
   } catch (error: any) {
-    console.error('Get file error:', error);
     return NextResponse.json(
       { success: false, error: `Failed to get file: ${error.message}` },
       { status: 500 }
     );
   }
+}
+
+// OPTIONS - 处理 CORS 预检请求
+export async function OPTIONS() {
+  return new NextResponse(null, {
+    status: 200,
+    headers: {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    },
+  });
 }
 
 // DELETE - 删除文件
@@ -118,14 +142,7 @@ export async function DELETE(
 
     const fileRecord = fileRecords[0];
 
-    // 删除服务器上的文件
-    const filePath = join(process.cwd(), 'public', fileRecord.filePath);
-    if (existsSync(filePath)) {
-      const fs = require('fs');
-      fs.unlinkSync(filePath);
-    }
-
-    // 从数据库删除记录
+    // 从数据库删除记录（文件内容也在数据库中，删除记录即可）
     await db.delete(files).where(eq(files.id, fileId));
 
     return NextResponse.json({
@@ -133,7 +150,6 @@ export async function DELETE(
       message: 'File deleted successfully',
     });
   } catch (error: any) {
-    console.error('Delete file error:', error);
     return NextResponse.json(
       { success: false, error: `Failed to delete file: ${error.message}` },
       { status: 500 }

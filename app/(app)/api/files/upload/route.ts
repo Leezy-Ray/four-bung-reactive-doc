@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { writeFile, mkdir } from 'fs/promises';
-import { join } from 'path';
-import { existsSync } from 'fs';
 import { db } from '@/lib/db/queries';
 import { files } from '@/lib/db/schema';
+import { eq } from 'drizzle-orm';
+
+// 配置API路由
+export const runtime = 'nodejs';
+export const maxDuration = 60; // 60秒超时，足够处理大文件上传
 
 // 允许的文件类型
 const ALLOWED_FILE_TYPES = [
@@ -72,69 +74,70 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 创建上传目录
-    const uploadDir = join(process.cwd(), 'public', 'uploads');
-    if (!existsSync(uploadDir)) {
-      await mkdir(uploadDir, { recursive: true, mode: 0o775 });
+    // 读取文件内容为Buffer
+    let fileBuffer: Buffer;
+    try {
+      const bytes = await file.arrayBuffer();
+      fileBuffer = Buffer.from(bytes);
+      
+      // 验证大小
+      if (fileBuffer.length !== file.size) {
+        throw new Error(`文件大小不匹配：期望 ${file.size} 字节，实际 ${fileBuffer.length} 字节`);
+      }
+    } catch (readError: any) {
+      return NextResponse.json(
+        { success: false, error: `Failed to read file: ${readError.message}` },
+        { status: 500 }
+      );
     }
 
-    // 生成唯一文件名（时间戳 + 原始文件名）
-    const timestamp = Date.now();
-    const fileExtension = originalName.split('.').pop();
-    const fileName = `${timestamp}_${originalName.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-    const filePath = join(uploadDir, fileName);
-
-    // 保存文件
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
-    await writeFile(filePath, buffer);
-
-    // 文件 URL（相对于 public）
-    const fileUrl = `/uploads/${fileName}`;
-    const relativePath = `uploads/${fileName}`;
-
-    // 保存文件信息到数据库
+    // 保存文件到数据库（包括文件内容）
     try {
+      // 将Buffer转换为Base64字符串存储
+      const fileContentBase64 = fileBuffer.toString('base64');
+      
+      // 先插入文件记录获取ID，然后生成fileUrl
+      const tempFileUrl = `/api/files/temp`;
       const [insertedFile] = await db.insert(files).values({
         fileName: originalName,
-        filePath: relativePath,
-        fileUrl: fileUrl,
+        fileUrl: tempFileUrl, // 临时URL，插入后会立即更新
         fileSize: file.size,
         fileType: fileType,
         mimeType: fileType,
+        fileContent: fileContentBase64, // 文件内容（Base64编码）存储在数据库中
       }).returning();
+
+      // 生成真实的fileUrl并更新
+      const realFileUrl = `/api/files/${insertedFile.id}`;
+      await db.update(files)
+        .set({ fileUrl: realFileUrl })
+        .where(eq(files.id, insertedFile.id));
 
       return NextResponse.json({
         success: true,
         data: {
           id: insertedFile.id,
-          url: fileUrl,
+          url: realFileUrl,
           fileName: originalName,
           fileSize: file.size,
           fileType: fileType,
         },
       });
     } catch (dbError: any) {
-      console.error('Database error:', dbError);
-      // 如果数据库保存失败，删除已上传的文件
-      try {
-        const fs = require('fs');
-        if (existsSync(filePath)) {
-          fs.unlinkSync(filePath);
-        }
-      } catch (cleanupError) {
-        console.error('Failed to cleanup file:', cleanupError);
-      }
-      
       return NextResponse.json(
-        { success: false, error: `Failed to save file info to database: ${dbError.message}` },
+        { 
+          success: false, 
+          error: `Failed to save file to database: ${dbError.message}`,
+        },
         { status: 500 }
       );
     }
   } catch (error: any) {
-    console.error('File upload error:', error);
     return NextResponse.json(
-      { success: false, error: `Failed to upload file: ${error.message}` },
+      { 
+        success: false, 
+        error: `Failed to upload file: ${error.message}`,
+      },
       { status: 500 }
     );
   }

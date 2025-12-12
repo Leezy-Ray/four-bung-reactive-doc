@@ -28,6 +28,7 @@ import TableOfContents from '@/components/TableOfContents';
 // 条件导入：只在客户端导入 Quill 相关模块
 let Quill: any = null;
 let QuillCursors: any = null;
+let QuillUploader: any = null;
 
 // 标记是否已注册自定义 Blot
 let blotsRegistered = false;
@@ -114,10 +115,21 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             const cursorsModule = await import('quill-cursors');
             QuillCursors = cursorsModule.default;
           }
+
+          if (!QuillUploader) {
+            // @ts-ignore
+            const uploaderModule = await import('quill/modules/uploader');
+            QuillUploader = uploaderModule.default;
+          }
           
           // 注册 quill-cursors（如果还没注册）
           if (Quill && QuillCursors && !Quill.imports['modules/cursors']) {
             Quill.register('modules/cursors', QuillCursors);
+          }
+
+          // 注册 Uploader 模块（如果需要）
+          if (Quill && QuillUploader && !Quill.imports['modules/uploader']) {
+            Quill.register('modules/uploader', QuillUploader);
           }
 
           // 注册自定义 Blot（只需要注册一次）
@@ -172,6 +184,90 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                 // Local undo shouldn't undo changes from remote users
                 userOnly: true,
               },
+              uploader: {
+                mimetypes: [
+                  'application/pdf',
+                  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                  'application/msword',
+                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                  'application/vnd.ms-excel',
+                  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                  'application/vnd.ms-powerpoint',
+                  'text/plain',
+                  'application/zip',
+                  'application/x-zip-compressed',
+                  'multipart/x-zip',
+                ],
+                handler: async function(this: any, range: any, files: File[]) {
+                  // 处理文件上传 - 串行处理，避免并发问题
+                  let currentIndex = range.index;
+                  
+                  for (let i = 0; i < files.length; i++) {
+                    const file = files[i];
+                    try {
+                      // 创建新的 FormData（每个文件独立）
+                      const formData = new FormData();
+                      formData.append('file', file);
+
+                      // 上传文件到服务器
+                      const response = await fetch('/api/files/upload', {
+                        method: 'POST',
+                        body: formData,
+                      });
+
+                      // 检查响应状态
+                      if (!response.ok) {
+                        let errorMessage = `上传失败: ${response.status} ${response.statusText}`;
+                        try {
+                          const errorText = await response.text();
+                          try {
+                            const errorJson = JSON.parse(errorText);
+                            errorMessage = errorJson.error || errorMessage;
+                          } catch {
+                            errorMessage = errorText.substring(0, 100) || errorMessage;
+                          }
+                        } catch {
+                          // 忽略解析错误
+                        }
+                        throw new Error(errorMessage);
+                      }
+
+                      const result = await response.json();
+
+                      if (result.success && result.data) {
+                        // 使用 FileBlot 插入文件链接
+                        const fileData = result.data;
+                        this.quill.insertEmbed(currentIndex, 'file', {
+                          id: fileData.id,
+                          url: fileData.url,
+                          fileName: fileData.fileName,
+                          fileSize: fileData.fileSize,
+                          fileType: fileData.fileType,
+                        }, 'user');
+
+                        // 更新索引，为下一个文件做准备
+                        currentIndex += 1;
+                      } else {
+                        alert(`文件 "${file.name}" 上传失败: ${result.error || '未知错误'}`);
+                      }
+                    } catch (error: any) {
+                      alert(`文件 "${file.name}" 上传失败: ${error.message}`);
+                      // 继续处理下一个文件，不中断整个流程
+                    }
+                  }
+
+                  // 所有文件处理完成后，设置光标位置
+                  if (currentIndex > range.index) {
+                    setTimeout(() => {
+                      try {
+                        this.quill.setSelection(currentIndex, 0, 'user');
+                      } catch {
+                        // 忽略设置光标错误
+                      }
+                    }, 0);
+                  }
+                }
+              }
             },
             placeholder: 'Start typing here…',
             readOnly: readonly, // 根据权限设置只读模式
@@ -288,7 +384,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
 
                     }, 200);
                   } catch (e) {
-                    console.error('设置初始内容失败:', e);
+                    // 忽略设置初始内容错误
                   }
                 } else {
 
@@ -342,7 +438,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
 
           setQuillReady(true);
         } catch (error) {
-          console.error('Error initializing Quill:', error);
+          // 忽略初始化错误
         }
       };
 
@@ -380,7 +476,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             }
             bindingRef.current.destroy?.();
           } catch (e) {
-            console.warn('Cleanup: Error destroying old QuillBinding:', e);
+            // 忽略清理错误
           }
           bindingRef.current = null;
           providerRefForSync.current = null;
@@ -463,7 +559,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                   (binding as any)._hasSetInitialContent = true;
                   quill.setContents(currentInitialContent as any, 'silent');
                 } catch (e) {
-                  console.error('设置初始内容失败:', e);
+                  // 忽略设置初始内容错误
                 }
               } else {
                 hasSetInitialContent = true;
@@ -496,9 +592,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
           return;
         }
       }).catch((error) => {
-        if (!cancelled) {
-          console.error('Error initializing Quill:', error);
-        }
+        // 忽略初始化错误
       });
 
       return () => {
@@ -523,7 +617,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             }
             bindingRef.current.destroy?.();
           } catch (e) {
-            console.warn('Cleanup: Error destroying QuillBinding:', e);
+            // 忽略清理错误
           }
           bindingRef.current = null;
           providerRefForSync.current = null;
@@ -726,7 +820,6 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                       }, 0);
                     }
                   } catch (e) {
-                    console.warn('Failed to find Blot instance for re-render:', e);
                     // 如果找不到 Blot，至少触发 Quill 更新
                     if (typeof (quill as any).update === 'function') {
                       (quill as any).update('user');

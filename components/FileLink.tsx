@@ -36,11 +36,38 @@ const formatFileSize = (bytes?: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-// 判断是否可以在浏览器中预览
+// 判断是否可以在浏览器中预览（使用kkFileView）
 const canPreview = (fileType?: string, fileName?: string): boolean => {
   const extension = fileName?.split('.').pop()?.toLowerCase() || '';
-  const previewableTypes = ['pdf', 'txt'];
-  return previewableTypes.includes(extension) || (fileType?.includes('pdf') ?? false) || (fileType?.includes('text/plain') ?? false);
+  const previewableTypes = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt'];
+  const previewableMimeTypes = [
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'text/plain',
+  ];
+  return previewableTypes.includes(extension) || previewableMimeTypes.some(mime => fileType?.includes(mime) ?? false);
+};
+
+// 获取kkFileView预览URL
+const getPreviewUrl = (fileId: number): string => {
+  // 获取kkFileView服务地址（从环境变量或使用默认值）
+  // 注意：在客户端组件中，只能访问 NEXT_PUBLIC_ 开头的环境变量
+  // 需要在 .env.local 或 .env.production 中设置 NEXT_PUBLIC_KKFILEVIEW_URL
+  const kkFileViewUrl = process.env.NEXT_PUBLIC_KKFILEVIEW_URL || 'http://localhost:8012';
+  
+  // 构建文件访问URL（使用preview参数，返回文件内容）
+  // 使用完整的URL，确保kkFileView可以访问
+  const fileUrl = `${window.location.origin}/api/files/${fileId}?preview=true`;
+  
+  // 构建kkFileView预览URL
+  const previewUrl = `${kkFileViewUrl}/onlinePreview?url=${encodeURIComponent(fileUrl)}`;
+  
+  return previewUrl;
 };
 
 export default function FileLinkComponent({
@@ -81,8 +108,14 @@ export default function FileLinkComponent({
     e.preventDefault();
     e.stopPropagation();
     
-    // 在新窗口打开预览
-    window.open(url, '_blank');
+    // 如果有文件ID，使用kkFileView预览；否则直接打开URL
+    if (id) {
+      const previewUrl = getPreviewUrl(id);
+      window.open(previewUrl, '_blank');
+    } else {
+      // 兼容旧数据（没有ID的文件）
+      window.open(url, '_blank');
+    }
   };
 
   const icon = getFileIcon(fileType, fileName);

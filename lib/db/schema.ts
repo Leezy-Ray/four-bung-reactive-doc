@@ -53,11 +53,11 @@ export type NewFile = typeof files.$inferInsert;
 export const files = pgTable('files', {
   id: serial('id').primaryKey(),
   fileName: varchar('file_name', { length: 255 }).notNull(), // 原始文件名
-  filePath: varchar('file_path', { length: 500 }).notNull(), // 服务器上的文件路径（相对于 public）
-  fileUrl: varchar('file_url', { length: 500 }).notNull(), // 访问 URL（如 /uploads/xxx.pdf）
+  fileUrl: varchar('file_url', { length: 500 }).notNull(), // 访问 URL（如 /api/files/1）
   fileSize: integer('file_size').notNull(), // 文件大小（字节）
   fileType: varchar('file_type', { length: 100 }), // MIME 类型（如 application/pdf）
   mimeType: varchar('mime_type', { length: 100 }), // MIME 类型的别名
+  fileContent: text('file_content').notNull(), // 文件内容（Base64编码的二进制数据，存储在数据库中）
   uploadedAt: timestamp('uploaded_at').defaultNow().notNull(), // 上传时间
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),

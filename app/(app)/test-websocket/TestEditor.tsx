@@ -47,6 +47,20 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
       if (Quill && QuillCursors && !Quill.imports['modules/cursors']) {
         Quill.register('modules/cursors', QuillCursors);
       }
+
+      // 注册自定义 Blot
+      const { FileBlot } = await import('@/lib/quill/formats/file');
+      const { ImageBlot } = await import('@/lib/quill/formats/image');
+      const { ChartBlot } = await import('@/lib/quill/formats/chart');
+      const { MultiColumnBlot } = await import('@/lib/quill/formats/multi-column');
+
+      FileBlot.register();
+      ImageBlot.register();
+      ChartBlot.register();
+      MultiColumnBlot.register();
+
+      // 导入 Uploader 模块
+      const { default: QuillUploader } = await import('quill/modules/uploader');
       
       // 导入 CSS（如果还没导入）
       // @ts-ignore - CSS 文件没有类型声明
@@ -85,7 +99,7 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
             providerRef.current.off('status', handleStatus);
             providerRef.current.off('sync', handleSync);
           } catch (e) {
-            console.warn('Cleanup: Error removing event listeners:', e);
+            // 忽略清理错误
           }
         }
       };
@@ -117,6 +131,90 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
       history: {
         userOnly: true,
       },
+      uploader: {
+        mimetypes: [
+          'application/pdf',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.ms-excel',
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          'application/vnd.ms-powerpoint',
+          'text/plain',
+          'application/zip',
+          'application/x-zip-compressed',
+          'multipart/x-zip',
+        ],
+        handler: async function(this: any, range: any, files: File[]) {
+          // 处理文件上传 - 串行处理，避免并发问题
+          let currentIndex = range.index;
+          
+          for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            try {
+              // 创建新的 FormData（每个文件独立）
+              const formData = new FormData();
+              formData.append('file', file);
+
+              // 上传文件到服务器
+              const response = await fetch('/api/files/upload', {
+                method: 'POST',
+                body: formData,
+              });
+
+              // 检查响应状态
+              if (!response.ok) {
+                let errorMessage = `上传失败: ${response.status} ${response.statusText}`;
+                try {
+                  const errorText = await response.text();
+                  try {
+                    const errorJson = JSON.parse(errorText);
+                    errorMessage = errorJson.error || errorMessage;
+                  } catch {
+                    errorMessage = errorText.substring(0, 100) || errorMessage;
+                  }
+                } catch {
+                  // 忽略解析错误
+                }
+                throw new Error(errorMessage);
+              }
+
+              const result = await response.json();
+
+              if (result.success && result.data) {
+                // 使用 FileBlot 插入文件链接
+                const fileData = result.data;
+                this.quill.insertEmbed(currentIndex, 'file', {
+                  id: fileData.id,
+                  url: fileData.url,
+                  fileName: fileData.fileName,
+                  fileSize: fileData.fileSize,
+                  fileType: fileData.fileType,
+                }, 'user');
+
+                // 更新索引，为下一个文件做准备
+                currentIndex += 1;
+              } else {
+                alert(`文件 "${file.name}" 上传失败: ${result.error || '未知错误'}`);
+              }
+            } catch (error: any) {
+              alert(`文件 "${file.name}" 上传失败: ${error.message}`);
+              // 继续处理下一个文件，不中断整个流程
+            }
+          }
+
+          // 所有文件处理完成后，设置光标位置
+          if (currentIndex > range.index) {
+            setTimeout(() => {
+              try {
+                this.quill.setSelection(currentIndex, 0, 'user');
+              } catch {
+                // 忽略设置光标错误
+              }
+            }, 0);
+          }
+        }
+      }
     },
         placeholder: '开始输入...',
       });
@@ -145,7 +243,7 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
       setStatus('connecting');
       setSynced(false);
     } catch (error) {
-      console.error('Error initializing Quill:', error);
+      // 忽略初始化错误
     }
   };
 
@@ -174,7 +272,7 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
         try {
           bindingRef.current.destroy?.();
         } catch (e) {
-          console.warn('Cleanup: Error destroying QuillBinding:', e);
+          // 忽略清理错误
         }
         bindingRef.current = null;
       }
@@ -188,7 +286,7 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
             cleanup();
           }
         } catch (e) {
-          console.warn('Cleanup: Error removing event listeners:', e);
+          // 忽略清理错误
         }
       }
       
@@ -197,7 +295,7 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
         try {
           providerRef.current.destroy();
         } catch (e) {
-          console.warn('Cleanup: Error destroying WebsocketProvider:', e);
+          // 忽略清理错误
         }
         providerRef.current = null;
       }
@@ -207,7 +305,7 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
         try {
           ydocRef.current.destroy();
         } catch (e) {
-          console.warn('Cleanup: Error destroying Y.Doc:', e);
+          // 忽略清理错误
         }
         ydocRef.current = null;
       }
@@ -225,7 +323,7 @@ export default function TestEditor({ wsUrl, roomName }: TestEditorProps) {
     
           editorRef.current.innerHTML = '';
         } catch (e) {
-          console.warn('Cleanup: Error removing toolbar/container:', e);
+          // 忽略清理错误
         }
       }
       
