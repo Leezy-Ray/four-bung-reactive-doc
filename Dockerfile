@@ -46,6 +46,16 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json
 
+# 确保 node-cron 被正确包含（standalone 模式可能遗漏某些依赖）
+# standalone 模式运行时使用 .next/standalone 目录，需要确保 node-cron 在其中
+RUN if [ -d "/app/.next/standalone" ]; then \
+      mkdir -p /app/.next/standalone/node_modules; \
+      if [ ! -d "/app/.next/standalone/node_modules/node-cron" ] && [ -d "/app/node_modules/node-cron" ]; then \
+        cp -r /app/node_modules/node-cron /app/.next/standalone/node_modules/; \
+        chown -R nextjs:nodejs /app/.next/standalone/node_modules/node-cron; \
+      fi; \
+    fi
+
 # 确保 uploads 目录存在
 RUN mkdir -p /app/public/uploads && chown -R nextjs:nodejs /app/public/uploads
 
