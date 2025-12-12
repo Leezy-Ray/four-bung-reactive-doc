@@ -277,3 +277,20 @@ body {
 .cell-delete-button:hover {
   background-color: rgba(239, 68, 68, 0.8) !important;
 }
+
+/* 多列布局单元格 hover 时显示插入按钮 */
+.multi-column-cell .insert-button {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, background-color 0.2s, border-color 0.2s;
+}
+
+.multi-column-cell:hover .insert-button {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.multi-column-cell:hover .insert-button:hover {
+  background-color: #f0f0f0;
+  border-color: #333;
+}
