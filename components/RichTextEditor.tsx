@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState, forwardRef, useRef, useImperativeHandle } from 'react';
+import { useEffect, useState, forwardRef, useRef, useImperativeHandle, useCallback } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { useSession } from 'next-auth/react';
 import { useEditor } from '@/app/(app)/editor/context';
 import QuillEditor, { type QuillEditorHandle } from './QuillEditor';
 import type { ContentDelta } from '@/types/content';
+import { isContentEmpty } from '@/lib/editor/content-utils';
 
 export interface RichTextEditorHandle extends QuillEditorHandle {
   /** 保存当前内容并断开 WebSocket 连接 */
@@ -39,7 +40,7 @@ const generateUserColor = (userId: number | string): string => {
  */
 const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
   ({ content }, ref) => {
-    const { documentId, onSave, readonly } = useEditor();
+    const { documentId, itemId, onSave, readonly } = useEditor();
     const { data: session } = useSession();
     const [yText, setYText] = useState<Y.Text>();
     const [isReady, setIsReady] = useState(false);
@@ -108,78 +109,125 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       return url;
     };
 
+    // 使用 fetch with keepalive 进行同步保存（适用于页面卸载场景）
+    // keepalive: true 允许在页面卸载后继续发送请求，这是最可靠的方式
+    const saveWithKeepalive = useCallback((content: ContentDelta, updateLocalState: boolean = false) => {
+      const currentItemId = documentId || itemId;
+      if (!currentItemId) {
+        console.warn('[KEEPALIVE_SAVE] 无法保存：缺少 documentId 或 itemId');
+        return false;
+      }
+
+      try {
+        const url = documentId 
+          ? `/api/documents/${documentId}`
+          : `/api/nodes/${itemId}`;
+        
+        const data = JSON.stringify({ content });
+        
+        // 使用 fetch with keepalive 进行保存（允许在页面卸载后继续发送请求）
+        // keepalive: true 确保即使页面关闭，请求也会被发送
+        fetch(url, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: data,
+          keepalive: true, // 关键：允许在页面卸载后继续发送请求
+        }).then((response) => {
+          if (response.ok) {
+            console.log('[KEEPALIVE_SAVE] 保存成功', { url });
+            // 如果需要在保存成功后更新本地状态，调用 onSave
+            if (updateLocalState && onSave) {
+              // 异步更新本地状态（不阻塞）
+              const saveResult = onSave(content);
+              if (saveResult && typeof saveResult.catch === 'function') {
+                saveResult.catch((error: any) => {
+                  console.error('[KEEPALIVE_SAVE] 更新本地状态失败:', error);
+                });
+              }
+            }
+          } else {
+            console.warn('[KEEPALIVE_SAVE] 保存失败，状态码:', response.status);
+          }
+        }).catch((error) => {
+          console.error('[KEEPALIVE_SAVE] 保存异常:', error);
+        });
+        
+        // 返回 true 表示请求已发送（即使可能还未完成）
+        return true;
+      } catch (error) {
+        console.error('[KEEPALIVE_SAVE] 保存异常:', error);
+        return false;
+      }
+    }, [documentId, itemId, onSave]);
+
     // 页面卸载时的保存逻辑（beforeunload 事件）
     useEffect(() => {
       if (typeof window === 'undefined') return;
 
       const handleBeforeUnload = (event: BeforeUnloadEvent) => {
         // 在页面卸载前尝试保存（只读模式下不保存）
-        if (providerRef.current && onSave && quillEditorRef.current && !readonly) {
+        if (quillEditorRef.current && !readonly && !hasSavedOnDisconnectRef.current) {
           try {
-            const provider = providerRef.current;
-            if (provider.awareness) {
-              const states = provider.awareness.getStates();
-              const otherUsers = Array.from(states.entries()).filter(
-                ([clientId]) => clientId !== provider.awareness.clientID
-              );
-              
-              // 如果是最后一个用户，尝试保存
-              if (otherUsers.length === 0 && !hasSavedOnDisconnectRef.current) {
-                try {
-                  const currentContent = quillEditorRef.current.getContent();
-                  hasSavedOnDisconnectRef.current = true;
-                  
-                  // 尝试异步保存（在 beforeunload 中可能无法完成）
-                  const saveResult = onSave(currentContent);
-                  if (saveResult && typeof saveResult.catch === 'function') {
-                    saveResult.catch((error: any) => {
-                      console.error('页面卸载时自动保存失败:', error);
-                    });
-                  }
-                } catch (error) {
-                  console.error('页面卸载时保存失败:', error);
-                }
+            const currentContent = quillEditorRef.current.getContent();
+            
+            // 检查内容是否为空
+            if (isContentEmpty(currentContent)) {
+              return; // 内容为空，不需要保存
+            }
+
+            hasSavedOnDisconnectRef.current = true;
+            
+            // 使用 fetch with keepalive 进行保存（最可靠的方式）
+            const saved = saveWithKeepalive(currentContent);
+            
+            if (!saved && onSave) {
+              // 如果 keepalive 保存失败，尝试异步保存（可能无法完成，但至少尝试）
+              const saveResult = onSave(currentContent);
+              if (saveResult && typeof saveResult.catch === 'function') {
+                saveResult.catch((error: any) => {
+                  console.error('页面卸载时异步保存失败:', error);
+                });
               }
             }
-          } catch (e) {
-            // 静默处理错误
+          } catch (error) {
+            console.error('页面卸载时保存失败:', error);
           }
         }
       };
 
       // 监听页面可见性变化（更好的方式）
-      // 注意：切换浏览器 tabs 时也会触发这个事件，但此时不应该保存
-      // 因为切换文档时会主动调用 saveAndDisconnect
+      // 当页面隐藏时（切换标签页、最小化窗口等），立即保存
       const handleVisibilityChange = () => {
         if (document.visibilityState === 'hidden') {
-          // 页面被隐藏（可能是切换标签页或关闭）（只读模式下不保存）
+          // 页面被隐藏（可能是切换标签页、最小化窗口或关闭浏览器）
           // 检查是否正在切换文档（通过检查 provider 是否正在清理）
           if (providerRef.current && (providerRef.current as any)._isCleaningUp) {
             // 如果正在清理，说明正在切换文档，不在这里保存
             return;
           }
           
-          if (providerRef.current && onSave && quillEditorRef.current && !readonly) {
+          if (quillEditorRef.current && !readonly && !hasSavedOnDisconnectRef.current) {
             try {
-              const provider = providerRef.current;
-              if (provider.awareness) {
-                const states = provider.awareness.getStates();
-                const otherUsers = Array.from(states.entries()).filter(
-                  ([clientId]) => clientId !== provider.awareness.clientID
-                );
-                
-                // 如果是最后一个用户，保存内容
-                if (otherUsers.length === 0 && !hasSavedOnDisconnectRef.current) {
-                  const currentContent = quillEditorRef.current.getContent();
-                  hasSavedOnDisconnectRef.current = true;
-                  
-                  // 异步保存，不阻塞
-                  const saveResult = onSave(currentContent);
-                  if (saveResult && typeof saveResult.catch === 'function') {
-                    saveResult.catch((error: any) => {
-                      console.error('页面隐藏时自动保存失败:', error);
-                    });
-                  }
+              const currentContent = quillEditorRef.current.getContent();
+              
+              // 检查内容是否为空
+              if (isContentEmpty(currentContent)) {
+                return; // 内容为空，不需要保存
+              }
+
+              hasSavedOnDisconnectRef.current = true;
+              
+              // 使用 fetch with keepalive 保存（可靠，支持 PUT 方法）
+              // 注意：在 visibilitychange 中，我们可以等待保存完成并更新本地状态
+              const saved = saveWithKeepalive(currentContent, true); // 第二个参数为 true，表示保存成功后更新本地状态
+              
+              if (!saved && onSave) {
+                // 如果 keepalive 保存失败，使用异步保存
+                const saveResult = onSave(currentContent);
+                if (saveResult && typeof saveResult.catch === 'function') {
+                  saveResult.catch((error: any) => {
+                    console.error('页面隐藏时异步保存失败:', error);
+                  });
                 }
               }
             } catch (error) {
@@ -187,7 +235,47 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
             }
           }
         } else if (document.visibilityState === 'visible') {
-          // 页面重新可见时，重置保存标记
+          // 页面重新可见时，如果之前保存过，重新加载文档内容以确保显示最新数据
+          if (hasSavedOnDisconnectRef.current && onSave && (documentId || itemId)) {
+            // 延迟一小段时间，确保保存请求已完成
+            setTimeout(async () => {
+              try {
+                // 根据是否有 documentId 决定使用哪个 API
+                const url = documentId 
+                  ? `/api/documents/${documentId}`
+                  : `/api/nodes/${itemId}`;
+                
+                // 重新加载文档内容
+                const response = await fetch(url);
+                const result = await response.json();
+                
+                if (result.success && result.data && result.data.content !== undefined) {
+                  const latestContent = result.data.content;
+                  
+                  // 更新本地状态
+                  await onSave(latestContent);
+                  
+                  // 更新编辑器内容（如果内容不同）
+                  if (quillEditorRef.current) {
+                    const currentContent = quillEditorRef.current.getContent();
+                    const currentContentStr = JSON.stringify(currentContent);
+                    const latestContentStr = JSON.stringify(latestContent);
+                    
+                    if (currentContentStr !== latestContentStr) {
+                      // 内容不同，需要更新编辑器
+                      // 注意：这里可能需要通过 YJS 来更新，而不是直接设置 Quill 内容
+                      // 因为 YJS 会同步内容，我们只需要确保 YJS 文档是最新的
+                      console.log('[VISIBILITY_CHANGE] 检测到内容变化，已更新本地状态');
+                    }
+                  }
+                }
+              } catch (error) {
+                console.error('[VISIBILITY_CHANGE] 重新加载文档内容失败:', error);
+              }
+            }, 500); // 延迟 500ms，确保保存请求已完成
+          }
+          
+          // 重置保存标记
           hasSavedOnDisconnectRef.current = false;
         }
       };
@@ -199,7 +287,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         window.removeEventListener('beforeunload', handleBeforeUnload);
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       };
-    }, [onSave, documentId]);
+    }, [onSave, documentId, itemId, readonly, saveWithKeepalive, quillEditorRef]);
 
     // 初始化 YJS 文档和 WebSocket Provider
     // 关键修复：当 documentId 变化时，先断开旧的连接，再创建新的

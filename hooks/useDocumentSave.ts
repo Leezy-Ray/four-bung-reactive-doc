@@ -181,7 +181,7 @@ export function useDocumentSave({
     await saveCurrentContentSilently();
   }, [saveCurrentContentSilently]);
 
-  // 自动保存功能：每5秒保存一次
+  // 自动保存功能：每2秒保存一次（缩短间隔以确保内容及时保存）
   useEffect(() => {
     if (!autoSaveEnabled || !selectedItem) {
       return;
@@ -189,7 +189,7 @@ export function useDocumentSave({
 
     const intervalId = setInterval(async () => {
       await saveCurrentContentSilently();
-    }, 5000); // 每5秒保存一次
+    }, 2000); // 每2秒保存一次（从5秒缩短到2秒）
 
     return () => {
       clearInterval(intervalId);

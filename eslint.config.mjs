@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Bun lock file (auto-generated, should not be linted)
+    "**/bun.lock",
+    "**/bun.lockb",
+    "**/*.lock",
+    "**/*.lockb",
   ]),
 ]);
 

@@ -422,6 +422,7 @@ export default function EditorLayout({
                       content={selectedItem.content}
                       documentPath={selectedItem.title}
                       documentId={selectedItem.documentId}
+                      itemId={selectedItem.documentId ? undefined : selectedItem.id}
                       onSave={handleSave}
                       readonly={selectedItem.documentId ? documentPermission === 'view' : false}
                     >

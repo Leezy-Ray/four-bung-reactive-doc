@@ -10,6 +10,7 @@ interface EditorContextType {
   editorRef?: MutableRefObject<RichTextEditorHandle | null>;
   documentPath?: string; // 文档路径，例如 "介绍/配置环境" 或 "高级配置"
   documentId?: number; // 文档ID，用于 YJS 协同编辑的房间名
+  itemId?: number; // 节点ID（当没有 documentId 时使用，用于保存到 /api/nodes/${itemId}）
   readonly?: boolean; // 是否只读模式
 }
 
@@ -21,6 +22,7 @@ export function EditorProvider({
   onSave,
   documentPath,
   documentId,
+  itemId,
   readonly = false,
 }: {
   children: ReactNode;
@@ -28,12 +30,13 @@ export function EditorProvider({
   onSave?: (content: ContentDelta) => void;
   documentPath?: string;
   documentId?: number;
+  itemId?: number;
   readonly?: boolean;
 }) {
   const editorRef = useRef<RichTextEditorHandle | null>(null);
   
   return (
-    <EditorContext.Provider value={{ content, onSave, editorRef, documentPath, documentId, readonly }}>
+    <EditorContext.Provider value={{ content, onSave, editorRef, documentPath, documentId, itemId, readonly }}>
       {children}
     </EditorContext.Provider>
   );
