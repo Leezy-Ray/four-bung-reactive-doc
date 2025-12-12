@@ -85,43 +85,12 @@ function ChartDataComponent({
   // 数据引用（用于 tooltip formatter）
   const allDailyDataRef = useRef<Record<string, Array<DailyDataItem | null>>>({});
 
-  // 容器宽度跟踪
-  const [containerWidth, setContainerWidth] = useState<number | undefined>(undefined);
-
-  // 监听容器宽度变化
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const updateWidth = () => {
-      if (container.clientWidth > 0) {
-        setContainerWidth(container.clientWidth);
-      }
-    };
-
-    // 初始设置
-    updateWidth();
-
-    // 使用 ResizeObserver 监听宽度变化
-    const resizeObserver = new ResizeObserver(() => {
-      updateWidth();
-    });
-
-    resizeObserver.observe(container);
-
-    // 也监听窗口大小变化
-    window.addEventListener('resize', updateWidth);
-
-    return () => {
-      resizeObserver.disconnect();
-      window.removeEventListener('resize', updateWidth);
-    };
-  }, [containerRef, containerReady]);
+  // 移除容器宽度跟踪 - 让 ECharts 自动适应容器大小
 
   // 生成图表配置
   const chartOption = useMemo(() => {
     if (!chartData) return {};
-    
+
     return generateChartOption({
       chartData,
       metricName,
@@ -131,7 +100,7 @@ function ChartDataComponent({
       localYAxisMax: config.localYAxisMax,
       editingField: editing.editingField,
       allDailyDataRef,
-      containerWidth,
+      // 移除 containerWidth，让 ECharts 自动适应容器大小
     });
   }, [
     chartData,
@@ -141,7 +110,6 @@ function ChartDataComponent({
     config.localYAxisMin,
     config.localYAxisMax,
     editing.editingField,
-    containerWidth,
   ]);
 
   // 稳定 editing 方法的引用

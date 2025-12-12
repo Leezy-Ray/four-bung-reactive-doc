@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState, useRef, useCallback, memo } from 'react';
+import { useState, useRef, useCallback, useEffect, memo } from 'react';
 import ReactECharts from 'echarts-for-react';
 import DeleteConfirmDialog from '@/components/DeleteConfirmDialog';
 
@@ -41,6 +41,30 @@ function ChartContainerComponent({
 }: ChartContainerProps) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const echartsRef = useRef<any>(null);
+
+
+  // 监听容器大小变化，触发重绘
+  useEffect(() => {
+    if (!echartsRef.current) return;
+
+    const echartsInstance = echartsRef.current.getEchartsInstance();
+    if (!echartsInstance) return;
+
+    // 当容器大小改变时，让 ECharts 自动重绘
+    const handleResize = () => {
+      echartsInstance.resize();
+    };
+
+    // 使用 ResizeObserver 监听容器大小变化
+    const resizeObserver = new ResizeObserver(handleResize);
+    if (innerContainerRef.current) {
+      resizeObserver.observe(innerContainerRef.current);
+    }
+
+    return () => {
+      resizeObserver.disconnect();
+    };
+  }, []);
 
   // 更新 slider 显示状态（必须通过 ECharts API，因为 slider 是 canvas 渲染的）
   const updateSliderVisibility = useCallback((show: boolean) => {
@@ -129,14 +153,15 @@ function ChartContainerComponent({
           e.stopPropagation();
         }}
       >
-        {containerReady && containerRef.current && innerContainerRef.current && 
+        {containerReady && containerRef.current && innerContainerRef.current &&
          containerRef.current.clientHeight > 0 && containerRef.current.clientWidth > 0 &&
          innerContainerRef.current.clientHeight > 0 && innerContainerRef.current.clientWidth > 0 ? (
-          <ReactECharts 
+          <ReactECharts
             ref={echartsRef}
-            option={chartOption} 
-            notMerge={true}
+            option={chartOption}
+            notMerge={false} // 设置为false，让ECharts智能合并配置变化
             style={{ height: '100%', width: '100%', minHeight: '200px' }}
+            opts={{ renderer: 'canvas' }}
             onEvents={{
               click: handleChartEvents,
               // 阻止滚轮事件，防止图表缩放

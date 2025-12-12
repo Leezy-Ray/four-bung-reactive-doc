@@ -501,6 +501,7 @@ export default function MultiColumnLayout({
           return (
             <div
               key={cellIndex}
+              className={editable && isEmpty ? 'multi-column-cell' : ''}
               style={{
                 position: 'relative',
                 border: editable ? '1px dashed #d1d5db' : '1px solid #f3f4f6',
@@ -534,15 +535,6 @@ export default function MultiColumnLayout({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      transition: 'all 0.2s',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = '#f0f0f0';
-                      e.currentTarget.style.borderColor = '#333';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = '#fff';
-                      e.currentTarget.style.borderColor = '#666';
                     }}
                   >
                     +

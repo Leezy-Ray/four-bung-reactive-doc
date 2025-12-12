@@ -16,7 +16,6 @@ interface GenerateChartOptionParams {
   localYAxisMax: string;
   editingField: EditingField;
   allDailyDataRef: React.MutableRefObject<Record<string, Array<DailyDataItem | null>>>;
-  containerWidth?: number;
 }
 
 /**
@@ -117,7 +116,6 @@ export function generateChartOption({
   localYAxisMax,
   editingField,
   allDailyDataRef,
-  containerWidth,
 }: GenerateChartOptionParams) {
   const colors = ['#5470C6', '#91CC75', '#FAC858', '#EE6666', '#73C0DE'];
   
@@ -169,6 +167,8 @@ export function generateChartOption({
   
   // 5. 返回配置
   return {
+    // 取消动画效果，让图表直接绘制出来
+    animation: false,
     title: {
       text: `${metricName} `,
       left: 'center',
@@ -176,8 +176,8 @@ export function generateChartOption({
         cursor: 'pointer',
         color: '#333',
         fontSize: 16,
-        overflow: 'break',
-        width: containerWidth ? Math.max(200, containerWidth * 0.85) : undefined
+        overflow: 'break'
+        // 移除固定宽度，让 ECharts 自动适应容器大小
       },
       triggerEvent: true,
       rich: {
@@ -219,12 +219,16 @@ export function generateChartOption({
       }
     },
     legend: {
-      type: 'scroll',
+      type: 'plain',
       orient: 'horizontal',
       left: 'center',
-      bottom: 10,
+      bottom: 0,
       top: 'auto',
-      data: Object.keys(chartData).map(year => `${year} `)
+      data: Object.keys(chartData).map(year => `${year} `),
+      itemGap: 1,
+      textStyle: {
+        fontSize: 12
+      }
     },
     xAxis: {
       type: 'category',
