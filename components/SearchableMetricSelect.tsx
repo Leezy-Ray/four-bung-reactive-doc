@@ -9,12 +9,13 @@ interface Metric {
 
 interface SearchableMetricSelectProps {
   metrics: Metric[];
-  value: string; // metricId as string
-  onChange: (metricId: string) => void;
+  value: string | string[]; // metricId as string or array of strings for multiple mode
+  onChange: (metricId: string | string[]) => void;
   placeholder?: string;
   className?: string;
   style?: React.CSSProperties;
   onStopPropagation?: boolean; // 是否阻止事件冒泡（用于在 Quill 编辑器中使用）
+  multiple?: boolean; // 是否启用多选模式
 }
 
 export default function SearchableMetricSelect({
@@ -25,6 +26,7 @@ export default function SearchableMetricSelect({
   className = '',
   style = {},
   onStopPropagation = false,
+  multiple = false,
 }: SearchableMetricSelectProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
@@ -32,6 +34,14 @@ export default function SearchableMetricSelect({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const isSelectingRef = useRef(false);
+  
+  // 获取选中的指标ID数组
+  const selectedIds = useMemo(() => {
+    if (multiple) {
+      return Array.isArray(value) ? value : [];
+    }
+    return value ? [value as string] : [];
+  }, [value, multiple]) as string[];
 
   // 根据搜索关键词过滤指标
   const filteredMetrics = useMemo(() => {
@@ -56,15 +66,22 @@ export default function SearchableMetricSelect({
     });
   }, [metrics, searchQuery]);
 
-  // 获取当前选中的指标名称
+  // 获取当前选中的指标名称（单选模式）
   const selectedMetricName = useMemo(() => {
+    if (multiple) return '';
     if (!value) return '';
     const metric = metrics.find(m => m.id.toString() === value);
     return metric?.metric_name || '';
-  }, [metrics, value]);
+  }, [metrics, value, multiple]);
 
-  // 当有匹配结果时，如果当前选中的指标不在过滤结果中，自动选择第一个匹配的指标
+  // 获取已选中的指标对象
+  const selectedMetrics = useMemo(() => {
+    return metrics.filter(m => selectedIds.includes(m.id.toString()));
+  }, [metrics, selectedIds]);
+
+  // 当有匹配结果时，如果当前选中的指标不在过滤结果中，自动选择第一个匹配的指标（仅单选模式）
   useEffect(() => {
+    if (multiple) return;
     if (filteredMetrics.length > 0 && searchQuery.trim()) {
       const isCurrentMetricInFiltered = filteredMetrics.some(
         m => m.id.toString() === value
@@ -75,7 +92,7 @@ export default function SearchableMetricSelect({
         onChange(filteredMetrics[0].id.toString());
       }
     }
-  }, [filteredMetrics, searchQuery, value, onChange]);
+  }, [filteredMetrics, searchQuery, value, onChange, multiple]);
 
   // 在 Quill 编辑器中使用时，添加原生事件监听器确保输入框能正常工作
   useEffect(() => {
@@ -132,6 +149,44 @@ export default function SearchableMetricSelect({
     };
   }, [onStopPropagation]);
 
+  // 处理全选
+  const handleSelectAll = () => {
+    if (!multiple) return;
+    const allFilteredIds = filteredMetrics.map(m => m.id.toString());
+    const allSelected = allFilteredIds.every(id => selectedIds.includes(id));
+    
+    if (allSelected) {
+      // 如果全部已选中，则取消选中所有过滤结果中的项
+      const newSelectedIds = selectedIds.filter(id => !allFilteredIds.includes(id));
+      onChange(newSelectedIds as string[]);
+    } else {
+      // 否则选中所有过滤结果中的项（合并到已选中的项中）
+      const newSelectedIds = [...new Set([...selectedIds, ...allFilteredIds])];
+      onChange(newSelectedIds as string[]);
+    }
+  };
+
+  const handleSelect = (metricId: string) => {
+    console.log('[SearchableMetricSelect] handleSelect called with:', metricId);
+    if (multiple) {
+      // 多选模式：切换选中状态
+      const newSelectedIds = selectedIds.includes(metricId)
+        ? selectedIds.filter(id => id !== metricId)
+        : [...selectedIds, metricId];
+      onChange(newSelectedIds as string[]);
+      // 多选模式下不关闭下拉框，不清空搜索
+    } else {
+      // 单选模式：直接选择并关闭
+      onChange(metricId as string);
+      setSearchQuery('');
+      setIsSearching(false);
+      // 延迟关闭下拉框，确保点击事件能正确执行
+      setTimeout(() => {
+        setIsDropdownOpen(false);
+      }, 0);
+    }
+  };
+
   // 为下拉框选项添加原生事件监听器（在 Quill 环境中使用）
   useEffect(() => {
     if (!isDropdownOpen || !onStopPropagation || !dropdownRef.current) return;
@@ -155,16 +210,27 @@ export default function SearchableMetricSelect({
         const metricId = optionElement.getAttribute('data-metric-id');
         console.log('[SearchableMetricSelect] handleMouseDown - metricId:', metricId);
         if (metricId) {
-          console.log('[SearchableMetricSelect] handleMouseDown - calling onChange with:', metricId);
-          // 使用 setTimeout 确保在事件处理完成后执行
-          setTimeout(() => {
-            onChange(metricId);
-            setSearchQuery('');
-            setIsSearching(false);
-            setIsDropdownOpen(false);
-            // 重置标志
-            isSelectingRef.current = false;
-          }, 0);
+          if (metricId === 'select-all') {
+            // 全选按钮
+            setTimeout(() => {
+              handleSelectAll();
+              isSelectingRef.current = false;
+            }, 0);
+          } else {
+            console.log('[SearchableMetricSelect] handleMouseDown - calling onChange with:', metricId);
+            // 使用 setTimeout 确保在事件处理完成后执行
+            setTimeout(() => {
+              handleSelect(metricId);
+              // 单选模式下才关闭下拉框和清空搜索
+              if (!multiple) {
+                setSearchQuery('');
+                setIsSearching(false);
+                setIsDropdownOpen(false);
+              }
+              // 重置标志
+              isSelectingRef.current = false;
+            }, 0);
+          }
         } else {
           isSelectingRef.current = false;
         }
@@ -194,7 +260,7 @@ export default function SearchableMetricSelect({
       dropdown.removeEventListener('mousedown', handleMouseDown, true);
       dropdown.removeEventListener('click', handleClick, true);
     };
-  }, [isDropdownOpen, onStopPropagation, onChange]);
+  }, [isDropdownOpen, onStopPropagation, onChange, multiple, selectedIds, filteredMetrics]);
 
   // 点击外部关闭下拉框
   useEffect(() => {
@@ -275,70 +341,178 @@ export default function SearchableMetricSelect({
     }
   };
 
-  const handleSelect = (metricId: string) => {
-    console.log('[SearchableMetricSelect] handleSelect called with:', metricId);
-    onChange(metricId);
-    setSearchQuery('');
-    setIsSearching(false);
-    // 延迟关闭下拉框，确保点击事件能正确执行
-    setTimeout(() => {
-      setIsDropdownOpen(false);
-    }, 0);
+
+  // 处理删除单个选中项
+  const handleRemoveSelected = (metricId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (multiple) {
+      const newSelectedIds = selectedIds.filter(id => id !== metricId);
+      onChange(newSelectedIds as string[]);
+    }
   };
 
   return (
     <div style={{ position: 'relative', zIndex: onStopPropagation ? 10000 : 'auto', ...style }} className={className}>
       {/* 搜索输入框 */}
       <div style={{ position: 'relative', zIndex: onStopPropagation ? 10000 : 'auto' }}>
-        <input
-          ref={searchInputRef}
-          type="text"
-          value={isSearching ? searchQuery : selectedMetricName}
-          onChange={(e) => {
-            setSearchQuery(e.target.value);
-            setIsSearching(true);
-            setIsDropdownOpen(true);
-            stopPropagation(e);
-          }}
-          onFocus={(e) => {
-            stopPropagation(e);
-            setIsSearching(true);
-            setIsDropdownOpen(true);
-            if (!searchQuery && value) {
-              setSearchQuery('');
-            }
-          }}
-          onKeyDown={stopPropagation}
-          onKeyUp={stopPropagation}
-          onKeyPress={stopPropagation}
-          onInput={stopPropagation}
-          onClick={(e) => {
-            stopPropagation(e);
-            // 确保输入框获得焦点
-            if (searchInputRef.current) {
-              searchInputRef.current.focus();
-            }
-          }}
-          onMouseDown={handleMouseDown}
-          onBlur={(e) => {
-            // 在失去焦点时，如果还在搜索状态，保持搜索状态
-            stopPropagation(e);
-          }}
-          tabIndex={0}
-          placeholder={placeholder}
-          style={{
-            width: '100%',
-            padding: '6px 8px 6px 32px',
-            paddingRight: isSearching && searchQuery ? '32px' : '32px',
-            border: '1px solid #d1d5db',
-            borderRadius: '4px',
-            fontSize: '14px',
-            boxSizing: 'border-box',
-            position: 'relative',
-            zIndex: onStopPropagation ? 10000 : 'auto',
-            backgroundColor: 'white',
-          }}
-        />
+        {/* 多选模式：显示标签 */}
+        {multiple ? (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '4px',
+              padding: '6px 8px 6px 32px',
+              border: '1px solid #d1d5db',
+              borderRadius: '4px',
+              minHeight: '32px',
+              maxHeight: '120px',
+              overflowY: 'auto',
+              backgroundColor: 'white',
+              alignItems: 'center',
+              cursor: 'text',
+              position: 'relative',
+            }}
+            onClick={(e) => {
+              stopPropagation(e);
+              if (searchInputRef.current) {
+                searchInputRef.current.focus();
+              }
+              setIsSearching(true);
+              setIsDropdownOpen(true);
+            }}
+            onMouseDown={handleMouseDown}
+          >
+            {selectedMetrics.map((metric) => (
+              <span
+                key={metric.id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  padding: '2px 6px',
+                  backgroundColor: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  borderRadius: '4px',
+                  fontSize: '12px',
+                  color: '#2563eb',
+                  gap: '4px',
+                }}
+              >
+                {metric.metric_name}
+                <button
+                  type="button"
+                  onClick={(e) => handleRemoveSelected(metric.id.toString(), e)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: '#2563eb',
+                    fontSize: '14px',
+                    padding: 0,
+                    margin: 0,
+                    lineHeight: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.color = '#1e40af';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.color = '#2563eb';
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setIsSearching(true);
+                setIsDropdownOpen(true);
+                stopPropagation(e);
+              }}
+              onFocus={(e) => {
+                stopPropagation(e);
+                setIsSearching(true);
+                setIsDropdownOpen(true);
+              }}
+              onKeyDown={stopPropagation}
+              onKeyUp={stopPropagation}
+              onKeyPress={stopPropagation}
+              onInput={stopPropagation}
+              onMouseDown={handleMouseDown}
+              placeholder={selectedMetrics.length === 0 ? placeholder : ''}
+              style={{
+                flex: 1,
+                minWidth: '120px',
+                border: 'none',
+                outline: 'none',
+                fontSize: '14px',
+                padding: '0',
+                backgroundColor: 'transparent',
+              }}
+            />
+          </div>
+        ) : null}
+        
+        {/* 单选模式：普通输入框 */}
+        {!multiple && (
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={isSearching ? searchQuery : selectedMetricName}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setIsSearching(true);
+              setIsDropdownOpen(true);
+              stopPropagation(e);
+            }}
+            onFocus={(e) => {
+              stopPropagation(e);
+              setIsSearching(true);
+              setIsDropdownOpen(true);
+              if (!searchQuery && value) {
+                setSearchQuery('');
+              }
+            }}
+            onKeyDown={stopPropagation}
+            onKeyUp={stopPropagation}
+            onKeyPress={stopPropagation}
+            onInput={stopPropagation}
+            onClick={(e) => {
+              stopPropagation(e);
+              // 确保输入框获得焦点
+              if (searchInputRef.current) {
+                searchInputRef.current.focus();
+              }
+            }}
+            onMouseDown={handleMouseDown}
+            onBlur={(e) => {
+              // 在失去焦点时，如果还在搜索状态，保持搜索状态
+              stopPropagation(e);
+            }}
+            tabIndex={0}
+            placeholder={placeholder}
+            style={{
+              width: '100%',
+              padding: '6px 8px 6px 32px',
+              paddingRight: isSearching && searchQuery ? '32px' : '32px',
+              border: '1px solid #d1d5db',
+              borderRadius: '4px',
+              fontSize: '14px',
+              boxSizing: 'border-box',
+              position: 'relative',
+              zIndex: onStopPropagation ? 10000 : 'auto',
+              backgroundColor: 'white',
+            }}
+          />
+        )}
+        
+        {/* 搜索图标（单选和多选模式都显示，位置统一） */}
         <span
           style={{
             position: 'absolute',
@@ -348,24 +522,31 @@ export default function SearchableMetricSelect({
             color: '#9ca3af',
             fontSize: '14px',
             pointerEvents: 'none',
+            zIndex: 1,
           }}
         >
           🔍
         </span>
-        <span
-          style={{
-            position: 'absolute',
-            right: '8px',
-            top: '50%',
-            transform: 'translateY(-50%)',
-            color: '#9ca3af',
-            fontSize: '12px',
-            pointerEvents: 'none',
-          }}
-        >
-          ▼
-        </span>
-        {isSearching && searchQuery && (
+        
+        {/* 下拉箭头（仅在单选模式显示） */}
+        {!multiple && (
+          <span
+            style={{
+              position: 'absolute',
+              right: '8px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              color: '#9ca3af',
+              fontSize: '12px',
+              pointerEvents: 'none',
+            }}
+          >
+            ▼
+          </span>
+        )}
+        
+        {/* 清除搜索按钮（仅在搜索时显示） */}
+        {isSearching && searchQuery && !multiple && (
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -428,56 +609,109 @@ export default function SearchableMetricSelect({
             border: '1px solid #d1d5db',
             borderRadius: '4px',
             boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
-            maxHeight: '200px',
+            maxHeight: '300px',
             overflowY: 'auto',
+            overflowX: 'hidden',
             zIndex: onStopPropagation ? 10001 : 1001,
           }}
         >
           {filteredMetrics.length > 0 ? (
-            filteredMetrics.map((metric) => (
-              <div
-                key={metric.id}
-                data-metric-option
-                data-metric-id={metric.id.toString()}
-                onClick={(e) => {
-                  console.log('[SearchableMetricSelect] React onClick triggered', { metricId: metric.id, target: e.target });
-                  e.stopPropagation();
-                  if (e.nativeEvent) {
-                    (e.nativeEvent as any).stopImmediatePropagation?.();
-                  }
-                  console.log('[SearchableMetricSelect] React onClick - calling handleSelect');
-                  handleSelect(metric.id.toString());
-                }}
-                onMouseDown={(e) => {
-                  console.log('[SearchableMetricSelect] React onMouseDown triggered', { metricId: metric.id, target: e.target });
-                  e.stopPropagation();
-                  if (e.nativeEvent) {
-                    (e.nativeEvent as any).stopImmediatePropagation?.();
-                  }
-                  // 阻止默认行为，但允许点击事件继续
-                }}
-                style={{
-                  padding: '8px 12px',
-                  cursor: 'pointer',
-                  backgroundColor: value === metric.id.toString() ? '#eff6ff' : 'transparent',
-                  color: value === metric.id.toString() ? '#2563eb' : '#374151',
-                  fontSize: '14px',
-                  borderBottom: '1px solid #f3f4f6',
-                }}
-                onMouseEnter={(e) => {
-                  if (value !== metric.id.toString()) {
+            <>
+              {/* 全选按钮（仅多选模式） */}
+              {multiple && (
+                <div
+                  data-metric-option
+                  data-metric-id="select-all"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      (e.nativeEvent as any).stopImmediatePropagation?.();
+                    }
+                    handleSelectAll();
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent) {
+                      (e.nativeEvent as any).stopImmediatePropagation?.();
+                    }
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    cursor: 'pointer',
+                    backgroundColor: 'transparent',
+                    color: '#374151',
+                    fontSize: '14px',
+                    borderBottom: '1px solid #e5e7eb',
+                    fontWeight: 500,
+                  }}
+                  onMouseEnter={(e) => {
                     e.currentTarget.style.backgroundColor = '#f9fafb';
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  if (value !== metric.id.toString()) {
+                  }}
+                  onMouseLeave={(e) => {
                     e.currentTarget.style.backgroundColor = 'transparent';
-                  }
-                }}
-              >
-                {metric.metric_name}
-              </div>
-            ))
+                  }}
+                >
+                  {filteredMetrics.every(m => selectedIds.includes(m.id.toString())) ? '取消全选' : '全选'}
+                </div>
+              )}
+              
+              {/* 指标列表 */}
+              {filteredMetrics.map((metric) => {
+                const isSelected = selectedIds.includes(metric.id.toString());
+                return (
+                  <div
+                    key={metric.id}
+                    data-metric-option
+                    data-metric-id={metric.id.toString()}
+                    onClick={(e) => {
+                      console.log('[SearchableMetricSelect] React onClick triggered', { metricId: metric.id, target: e.target });
+                      e.stopPropagation();
+                      if (e.nativeEvent) {
+                        (e.nativeEvent as any).stopImmediatePropagation?.();
+                      }
+                      console.log('[SearchableMetricSelect] React onClick - calling handleSelect');
+                      handleSelect(metric.id.toString());
+                    }}
+                    onMouseDown={(e) => {
+                      console.log('[SearchableMetricSelect] React onMouseDown triggered', { metricId: metric.id, target: e.target });
+                      e.stopPropagation();
+                      if (e.nativeEvent) {
+                        (e.nativeEvent as any).stopImmediatePropagation?.();
+                      }
+                      // 阻止默认行为，但允许点击事件继续
+                    }}
+                    style={{
+                      padding: '8px 12px',
+                      cursor: 'pointer',
+                      backgroundColor: isSelected ? '#eff6ff' : 'transparent',
+                      color: isSelected ? '#2563eb' : '#374151',
+                      fontSize: '14px',
+                      borderBottom: '1px solid #f3f4f6',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                    }}
+                    onMouseEnter={(e) => {
+                      if (!isSelected) {
+                        e.currentTarget.style.backgroundColor = '#f9fafb';
+                      }
+                    }}
+                    onMouseLeave={(e) => {
+                      if (!isSelected) {
+                        e.currentTarget.style.backgroundColor = 'transparent';
+                      }
+                    }}
+                  >
+                    {multiple && (
+                      <span style={{ fontSize: '12px' }}>
+                        {isSelected ? '✓' : ''}
+                      </span>
+                    )}
+                    {metric.metric_name}
+                  </div>
+                );
+              })}
+            </>
           ) : (
             <div
               style={{

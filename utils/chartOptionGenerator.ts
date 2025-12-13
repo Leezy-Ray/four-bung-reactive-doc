@@ -169,6 +169,13 @@ export function generateChartOption({
   return {
     // 取消动画效果，让图表直接绘制出来
     animation: false,
+    grid: {
+      left: '1%',
+      right: '1%',
+      top: '15%',
+      bottom: '5%',
+      containLabel: true
+    },
     title: {
       text: `${metricName} `,
       left: 'center',

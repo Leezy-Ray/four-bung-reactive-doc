@@ -287,12 +287,67 @@ export class MultiColumnBlot extends BlockEmbed {
         quillInstance: quill,
         onEditConfig: wrappedOnEditConfig,
         onConfigUpdate: (newConfig: { columns: number; rows: number; height: string }) => {
+          // 重新计算所有 items 的 cellId，按照新的列数重新分配位置
+          // 首先，收集所有有效的 items（有内容的）
+          const validItems = value.items.filter(item => item.type && item.data);
+          
+          // 按照旧的布局顺序排序 items（基于旧的 cellId 或 columnIndex）
+          // 如果 item 有 cellId，解析它；否则使用 columnIndex
+          const sortedItems = validItems.sort((a, b) => {
+            let aRow = 0, aCol = 0, bRow = 0, bCol = 0;
+            
+            if ((a as any).cellId) {
+              const [rowStr, colStr] = (a as any).cellId.split('-');
+              aRow = parseInt(rowStr, 10);
+              aCol = parseInt(colStr, 10);
+            } else {
+              // 兼容旧格式：使用 columnIndex
+              // 假设旧布局的列数
+              const oldColumns = value.columns;
+              const oldIndex = a.columnIndex;
+              aRow = Math.floor(oldIndex / oldColumns);
+              aCol = oldIndex % oldColumns;
+            }
+            
+            if ((b as any).cellId) {
+              const [rowStr, colStr] = (b as any).cellId.split('-');
+              bRow = parseInt(rowStr, 10);
+              bCol = parseInt(colStr, 10);
+            } else {
+              // 兼容旧格式
+              const oldColumns = value.columns;
+              const oldIndex = b.columnIndex;
+              bRow = Math.floor(oldIndex / oldColumns);
+              bCol = oldIndex % oldColumns;
+            }
+            
+            // 按行优先排序
+            if (aRow !== bRow) {
+              return aRow - bRow;
+            }
+            return aCol - bCol;
+          });
+          
+          // 根据新的列数重新分配 cellId
+          const newItems = sortedItems.map((item, index) => {
+            const newRowIndex = Math.floor(index / newConfig.columns);
+            const newColumnIndex = index % newConfig.columns;
+            const newCellId = `${newRowIndex}-${newColumnIndex}`;
+            
+            return {
+              ...item,
+              columnIndex: newColumnIndex,
+              cellId: newCellId,
+            };
+          });
+          
           // 更新配置
           const updatedValue: MultiColumnValue = {
             ...value,
             columns: newConfig.columns,
             rows: newConfig.rows,
             height: newConfig.height, // 每个单元格的高度
+            items: newItems,
           };
 
           // 更新 DOM 属性
@@ -307,6 +362,7 @@ export class MultiColumnBlot extends BlockEmbed {
           domNode.setAttribute('data-columns', updatedValue.columns.toString());
           domNode.setAttribute('data-rows', updatedValue.rows.toString());
           domNode.setAttribute('data-height', updatedValue.height);
+          domNode.setAttribute('data-items', JSON.stringify(updatedValue.items));
           domNode.style.height = `${totalHeight}px`;
           domNode.style.minHeight = `${totalHeight}px`;
 

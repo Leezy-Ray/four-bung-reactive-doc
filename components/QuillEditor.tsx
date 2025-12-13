@@ -774,6 +774,57 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                 
                 setShowChartDialog(false);
               }}
+              onInsertMultiple={(config) => {
+                const quill = quillRef.current;
+                if (!quill) return;
+                
+                const selection = quill.getSelection(true);
+                const index = selection ? selection.index : quill.getLength();
+                
+                // 计算行数和列数（默认3列）
+                const columns = config.columns || 3;
+                const metricCount = config.metricIds.length;
+                const rows = Math.ceil(metricCount / columns);
+                
+                // 创建 MultiColumnValue
+                const multiColumnValue = {
+                  columns,
+                  rows,
+                  height: '400px', // 默认高度
+                  items: config.metricIds.map((metricId, idx) => {
+                    const rowIndex = Math.floor(idx / columns);
+                    const columnIndex = idx % columns;
+                    const cellId = `${rowIndex}-${columnIndex}`;
+                    
+                    return {
+                      columnIndex,
+                      cellId,
+                      type: 'chart' as const,
+                      data: {
+                        metricId,
+                        startYear: config.startYear,
+                        endYear: config.endYear,
+                        yAxisMin: config.yAxisMin,
+                        yAxisMax: config.yAxisMax,
+                        width: '100%',
+                        height: '400px',
+                      },
+                    };
+                  }),
+                };
+                
+                // 插入多列布局
+                quill.insertEmbed(index, 'multiColumn', multiColumnValue, 'user');
+                
+                // 移动光标到插入位置之后
+                setTimeout(() => {
+                  const afterIndex = index + 1;
+                  quill.insertText(afterIndex, '\n', 'user');
+                  quill.setSelection(afterIndex + 1, 0, 'user');
+                }, 0);
+                
+                setShowChartDialog(false);
+              }}
               quillInstance={quillRef.current}
               centerMode={true}
             />
@@ -793,10 +844,74 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
                   // 编辑模式：更新现有的多列布局
                   const blotNode = multiColumnEditConfig.blotNode;
                   
+                  // 获取当前的 items
+                  const itemsData = blotNode.getAttribute('data-items');
+                  let items: Array<{ columnIndex: number; cellId?: string; type: 'image' | 'chart' | null; data: any }> = [];
+                  if (itemsData) {
+                    try {
+                      const parsed = JSON.parse(itemsData);
+                      if (Array.isArray(parsed)) {
+                        items = parsed;
+                      }
+                    } catch (e) {
+                      console.warn('Failed to parse items data', e);
+                    }
+                  }
+                  
+                  // 获取旧的列数
+                  const oldColumns = parseInt(blotNode.getAttribute('data-columns') || '2', 10);
+                  
+                  // 收集所有有效的 items（有内容的）
+                  const validItems = items.filter(item => item.type && item.data);
+                  
+                  // 按照旧的布局顺序排序 items
+                  const sortedItems = validItems.sort((a, b) => {
+                    let aRow = 0, aCol = 0, bRow = 0, bCol = 0;
+                    
+                    if ((a as any).cellId) {
+                      const [rowStr, colStr] = (a as any).cellId.split('-');
+                      aRow = parseInt(rowStr, 10);
+                      aCol = parseInt(colStr, 10);
+                    } else {
+                      const oldIndex = a.columnIndex;
+                      aRow = Math.floor(oldIndex / oldColumns);
+                      aCol = oldIndex % oldColumns;
+                    }
+                    
+                    if ((b as any).cellId) {
+                      const [rowStr, colStr] = (b as any).cellId.split('-');
+                      bRow = parseInt(rowStr, 10);
+                      bCol = parseInt(colStr, 10);
+                    } else {
+                      const oldIndex = b.columnIndex;
+                      bRow = Math.floor(oldIndex / oldColumns);
+                      bCol = oldIndex % oldColumns;
+                    }
+                    
+                    if (aRow !== bRow) {
+                      return aRow - bRow;
+                    }
+                    return aCol - bCol;
+                  });
+                  
+                  // 根据新的列数重新分配 cellId
+                  const newItems = sortedItems.map((item, index) => {
+                    const newRowIndex = Math.floor(index / config.columns);
+                    const newColumnIndex = index % config.columns;
+                    const newCellId = `${newRowIndex}-${newColumnIndex}`;
+                    
+                    return {
+                      ...item,
+                      columnIndex: newColumnIndex,
+                      cellId: newCellId,
+                    };
+                  });
+                  
                   // 更新 DOM 属性
                   blotNode.setAttribute('data-columns', config.columns.toString());
                   blotNode.setAttribute('data-rows', config.rows.toString());
                   blotNode.setAttribute('data-height', config.height);
+                  blotNode.setAttribute('data-items', JSON.stringify(newItems));
                   
                   // 重新计算总高度
                   const cellHeight = config.height || '500px';

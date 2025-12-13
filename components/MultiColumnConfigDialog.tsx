@@ -107,12 +107,15 @@ export default function MultiColumnConfigDialog({
     }
   }, [open, position, centerMode]);
 
-  // 统一的插入处理函数，使用最新的输入值
+  // 统一的插入处理函数，直接读取输入框的值
   const handleInsert = useCallback(() => {
-    const columnsNumValue = parseInt(columnsInput);
-    const validColumns = (!isNaN(columnsNumValue) && columnsNumValue >= 1 && columnsNumValue <= 6) ? columnsNumValue : 2;
-    const rowsNumValue = parseInt(rowsInput);
-    const validRows = (!isNaN(rowsNumValue) && rowsNumValue >= 1 && rowsNumValue <= 10) ? rowsNumValue : 1;
+    // 直接读取输入框的值，确保使用最新的输入
+    const currentColumnsValue = columnsInputRef.current?.value || '';
+    const currentRowsValue = rowsInputRef.current?.value || '';
+    const columnsNum = parseInt(currentColumnsValue);
+    const rowsNum = parseInt(currentRowsValue);
+    const validColumns = (!isNaN(columnsNum) && columnsNum >= 1) ? columnsNum : 2;
+    const validRows = (!isNaN(rowsNum) && rowsNum >= 1) ? rowsNum : 1;
     
     onInsert({
       columns: validColumns,
@@ -120,7 +123,7 @@ export default function MultiColumnConfigDialog({
       height: config.height,
     });
     onClose();
-  }, [columnsInput, rowsInput, config, onInsert, onClose]);
+  }, [onInsert, onClose, config.height]);
 
   // 点击外部关闭
   useEffect(() => {
@@ -141,104 +144,46 @@ export default function MultiColumnConfigDialog({
     };
   }, [open]);
 
-  // 为输入框和对话框容器添加原生键盘事件监听器（确保能捕获到事件）
+
+  // 统一的键盘事件处理：ESC 关闭，Enter 插入
+  // 使用原生事件监听器在捕获阶段处理，确保在 Quill 之前处理
   useEffect(() => {
     if (!open) return;
 
-    let cleanup: (() => void) | null = null;
+    const columnsInput = columnsInputRef.current;
+    const rowsInput = rowsInputRef.current;
+    const dialog = dialogRef.current;
 
-    // 使用 setTimeout 确保 DOM 已经渲染，ref 已经设置
-    const timeoutId = setTimeout(() => {
-      const handleInputKeyDown = (event: KeyboardEvent) => {
-        const target = event.target as HTMLElement;
-        const columnsInput = columnsInputRef.current;
-        const rowsInput = rowsInputRef.current;
+    // 在 window 上添加监听器（捕获阶段，最早处理），然后检查事件是否来自对话框内的输入框
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      const isColumnsInput = target === columnsInput;
+      const isRowsInput = target === rowsInput;
+      const isInDialog = dialog?.contains(target);
 
-        // 检查是否是我们的输入框（通过多种方式）
-        const isOurInput = target === columnsInput || 
-                          target === rowsInput ||
-                          (target?.tagName === 'INPUT' && 
-                           dialogRef.current?.contains(target));
-
-        if (event.key === 'Enter' && isOurInput) {
-          event.preventDefault();
-          event.stopPropagation();
-          event.stopImmediatePropagation();
-          // 使用 setTimeout 确保在事件处理完成后执行
-          setTimeout(() => {
-            handleInsert();
-          }, 0);
-        }
-      };
-
-      const columnsInput = columnsInputRef.current;
-      const rowsInput = rowsInputRef.current;
-      const dialog = dialogRef.current;
-
-      // 在对话框容器上添加监听器（捕获阶段，最早处理）
-      if (dialog) {
-        dialog.addEventListener('keydown', handleInputKeyDown, true);
+      // 只处理来自对话框内的事件
+      if (!isInDialog) {
+        return;
       }
 
-      // 在输入框上添加监听器（捕获阶段）
-      if (columnsInput) {
-        columnsInput.addEventListener('keydown', handleInputKeyDown, true);
-      }
-      if (rowsInput) {
-        rowsInput.addEventListener('keydown', handleInputKeyDown, true);
-      }
-
-      // 在 window 上添加监听器（最早期捕获）
-      window.addEventListener('keydown', handleInputKeyDown, true);
-
-      // 保存清理函数
-      cleanup = () => {
-        if (dialog) {
-          dialog.removeEventListener('keydown', handleInputKeyDown, true);
-        }
-        if (columnsInput) {
-          columnsInput.removeEventListener('keydown', handleInputKeyDown, true);
-        }
-        if (rowsInput) {
-          rowsInput.removeEventListener('keydown', handleInputKeyDown, true);
-        }
-        window.removeEventListener('keydown', handleInputKeyDown, true);
-      };
-    }, 0);
-
-    return () => {
-      clearTimeout(timeoutId);
-      if (cleanup) {
-        cleanup();
-      }
-    };
-  }, [open, handleInsert]);
-
-  // ESC 键关闭，Enter 键插入（作为后备方案）
-  useEffect(() => {
-    if (!open) return;
-
-    const handleKeyboard = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Enter' && (isColumnsInput || isRowsInput)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        handleInsert();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         onClose();
-      } else if (event.key === 'Enter') {
-        // 如果焦点不在输入框上，或者输入框的 onKeyDown 没有处理，这里作为后备
-        const activeElement = document.activeElement;
-        const isInputFocused = activeElement && (
-          activeElement === columnsInputRef.current || 
-          activeElement === rowsInputRef.current
-        );
-        
-        if (!isInputFocused) {
-          event.preventDefault();
-          handleInsert();
-        }
       }
     };
 
-    document.addEventListener('keydown', handleKeyboard);
+    // 在 window 上添加监听器（捕获阶段，最早处理）
+    window.addEventListener('keydown', handleWindowKeyDown, true);
+
     return () => {
-      document.removeEventListener('keydown', handleKeyboard);
+      window.removeEventListener('keydown', handleWindowKeyDown, true);
     };
   }, [open, onClose, handleInsert]);
 
@@ -274,32 +219,27 @@ export default function MultiColumnConfigDialog({
             ref={columnsInputRef}
             type="number"
             min="1"
-            max="6"
             value={columnsInput}
             onChange={(e) => {
               const value = e.target.value;
               setColumnsInput(value);
-              // 只有当值是有效数字时才更新 config
+              // 立即更新 config，确保状态同步
               const numValue = parseInt(value);
-              if (!isNaN(numValue) && numValue >= 1 && numValue <= 6) {
+              if (!isNaN(numValue) && numValue >= 1) {
                 setConfig(prev => ({ ...prev, columns: numValue }));
               }
             }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                e.stopPropagation();
-                handleInsert();
-              }
-            }}
             onBlur={(e) => {
-              // 失去焦点时，如果值为空或无效，恢复为默认值
+              // 失去焦点时，验证并修正值
               const value = e.target.value;
               const numValue = parseInt(value);
-              if (!value || isNaN(numValue) || numValue < 1 || numValue > 6) {
+              
+              if (!value || isNaN(numValue) || numValue < 1) {
+                // 如果值为空或无效，恢复为默认值
                 setColumnsInput('2');
                 setConfig(prev => ({ ...prev, columns: 2 }));
               } else {
+                // 值有效（正整数），更新状态
                 setColumnsInput(String(numValue));
                 setConfig(prev => ({ ...prev, columns: numValue }));
               }
@@ -322,32 +262,27 @@ export default function MultiColumnConfigDialog({
             ref={rowsInputRef}
             type="number"
             min="1"
-            max="10"
             value={rowsInput}
             onChange={(e) => {
               const value = e.target.value;
               setRowsInput(value);
-              // 只有当值是有效数字时才更新 config
+              // 立即更新 config，确保状态同步
               const numValue = parseInt(value);
-              if (!isNaN(numValue) && numValue >= 1 && numValue <= 10) {
+              if (!isNaN(numValue) && numValue >= 1) {
                 setConfig(prev => ({ ...prev, rows: numValue }));
               }
             }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                e.stopPropagation();
-                handleInsert();
-              }
-            }}
             onBlur={(e) => {
-              // 失去焦点时，如果值为空或无效，恢复为默认值
+              // 失去焦点时，验证并修正值
               const value = e.target.value;
               const numValue = parseInt(value);
-              if (!value || isNaN(numValue) || numValue < 1 || numValue > 10) {
+              
+              if (!value || isNaN(numValue) || numValue < 1) {
+                // 如果值为空或无效，恢复为默认值
                 setRowsInput('1');
                 setConfig(prev => ({ ...prev, rows: 1 }));
               } else {
+                // 值有效（正整数），更新状态
                 setRowsInput(String(numValue));
                 setConfig(prev => ({ ...prev, rows: numValue }));
               }

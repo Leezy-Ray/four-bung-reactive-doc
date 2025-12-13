@@ -87,7 +87,7 @@ function ChartContainerComponent({
   return (
     <div 
       ref={containerRef}
-      className="chart-container bg-white p-4 rounded-lg shadow" 
+      className="chart-container bg-white  rounded-lg shadow" 
       style={{ 
         display: 'flex', 
         flexDirection: 'column', 
