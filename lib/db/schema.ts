@@ -113,6 +113,7 @@ export const nodesUser = pgTable('nodes_user', {
   
   level: integer('level').notNull().default(1), // 层级深度
   sortOrder: integer('sort_order').notNull().default(0), // 排序顺序
+  deletedAt: timestamp('deleted_at'), // 软删除时间戳，null 表示未删除
   
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -121,6 +122,7 @@ export const nodesUser = pgTable('nodes_user', {
   index('nodes_user_parent_id_idx').on(table.parentId),
   index('nodes_user_path_idx').on(table.path),
   index('nodes_user_document_id_idx').on(table.documentId),
+  index('nodes_user_deleted_at_idx').on(table.deletedAt),
   // 复合索引优化 (documentId, ownerId) 查询，用于权限检查
   index('nodes_user_document_owner_idx').on(table.documentId, table.ownerId),
   // 复合索引优化 (parentId, sortOrder) 查询，用于按顺序获取子节点
@@ -139,9 +141,12 @@ export const documentsPublic = pgTable('documents_public', {
   title: varchar('title', { length: 200 }), // 文档标题
   content: jsonb('content').notNull(), // Delta JSON 格式的内容
   searchText: text('search_text'), // 提取的纯文本，用于全文搜索
+  deletedAt: timestamp('deleted_at'), // 软删除时间戳，null 表示未删除
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+}, (table) => [
+  index('documents_public_deleted_at_idx').on(table.deletedAt),
+]);
 
 // 私有文档表（用于存放用户私有文档，不包含 owner_id，通过 nodes_user.documentId 关联）
 export const documentsPrivate = pgTable('documents_private', {
@@ -149,9 +154,12 @@ export const documentsPrivate = pgTable('documents_private', {
   title: varchar('title', { length: 200 }), // 文档标题
   content: jsonb('content').notNull(), // Delta JSON 格式的内容
   searchText: text('search_text'), // 提取的纯文本，用于全文搜索
+  deletedAt: timestamp('deleted_at'), // 软删除时间戳，null 表示未删除
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+}, (table) => [
+  index('documents_private_deleted_at_idx').on(table.deletedAt),
+]);
 
 // 文档权限表（仅用于公共文档的权限管理）
 export const documentPermissions = pgTable('document_permissions', {
@@ -227,6 +235,7 @@ export const nodes = pgTable('nodes', {
   path: varchar('path', { length: 500 }), // 完整路径，如 "介绍/配置环境"，自动生成
   pathSegments: jsonb('path_segments'), // 路径段数组，如 ["介绍", "配置环境"]，便于查询
   documentId: integer('document_id').notNull().references(() => documentsPublic.id, { onDelete: 'cascade' }), // 关联到公共文档
+  deletedAt: timestamp('deleted_at'), // 软删除时间戳，null 表示未删除
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 }, (table) => [
@@ -234,6 +243,7 @@ export const nodes = pgTable('nodes', {
   index('nodes_path_idx').on(table.path),
   // 添加 documentId 索引优化节点-文档关联查询
   index('nodes_document_id_idx').on(table.documentId),
+  index('nodes_deleted_at_idx').on(table.deletedAt),
   // 复合索引优化 (parentId, sortOrder) 查询，用于按顺序获取子节点
   index('nodes_parent_sort_idx').on(table.parentId, table.sortOrder),
   // 移除了唯一约束，允许同一 parentId 下有相同的 title（只要 document_id 不同即可）
@@ -349,6 +359,33 @@ export const documentPermissionsRelations = relations(documentPermissions, ({ on
   }),
 }));
 
+// ========== 回收站表 ==========
+export const trash = pgTable('trash', {
+  id: serial('id').primaryKey(),
+  documentId: integer('document_id').notNull(), // 文档ID
+  documentType: varchar('document_type', { length: 20 }).notNull(), // 'public' | 'private'
+  nodeId: integer('node_id'), // 节点ID（nodes.id 或 nodesUser.id）
+  nodeType: varchar('node_type', { length: 20 }), // 'public' | 'private'
+  deletedBy: integer('deleted_by').notNull().references(() => users.id), // 删除者
+  deletedAt: timestamp('deleted_at').defaultNow().notNull(), // 删除时间
+  originalPath: varchar('original_path', { length: 500 }), // 原始路径（用于恢复）
+  originalParentId: integer('original_parent_id'), // 原始父节点ID
+  documentTitle: varchar('document_title', { length: 200 }), // 文档标题（快照）
+}, (table) => [
+  index('trash_document_id_idx').on(table.documentId),
+  index('trash_deleted_by_idx').on(table.deletedBy),
+  index('trash_deleted_at_idx').on(table.deletedAt),
+  index('trash_document_type_idx').on(table.documentType),
+  index('trash_node_id_idx').on(table.nodeId),
+]);
+
+export const trashRelations = relations(trash, ({ one }) => ({
+  deletedByUser: one(users, {
+    fields: [trash.deletedBy],
+    references: [users.id],
+  }),
+}));
+
 // ========== TypeScript 类型导出 ==========
 
 export type DocumentPublic = typeof documentsPublic.$inferSelect;
@@ -380,3 +417,6 @@ export type NewEmailVerificationCode = typeof emailVerificationCodes.$inferInser
 
 export type NodesUser = typeof nodesUser.$inferSelect;
 export type NewNodesUser = typeof nodesUser.$inferInsert;
+
+export type Trash = typeof trash.$inferSelect;
+export type NewTrash = typeof trash.$inferInsert;

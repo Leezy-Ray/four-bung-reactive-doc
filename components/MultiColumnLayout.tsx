@@ -5,6 +5,7 @@ import ChartDataComponent from '@/components/ChartData';
 import ChartConfigDialog from '@/components/ChartConfigDialog';
 import DeleteConfirmDialog from '@/components/DeleteConfirmDialog';
 import type { MultiColumnValue } from '@/lib/quill/formats/multi-column';
+import { getGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
 
 interface MultiColumnLayoutProps {
   columns: number;
@@ -18,6 +19,15 @@ interface MultiColumnLayoutProps {
   onEditConfig?: (config: { columns: number; rows: number; height: string }) => void;
   onRemove?: () => void;
   quillInstance?: any;
+  // 复制功能需要的配置
+  multiColumnConfig?: {
+    columns: number;
+    rows: number;
+    height: string;
+    items: MultiColumnValue['items'];
+  };
+  // 拖拽功能：多列布局所在的 DOM 节点（用于查找 blot 位置）
+  multiColumnDomNode?: HTMLElement;
 }
 
 export default function MultiColumnLayout({
@@ -32,6 +42,8 @@ export default function MultiColumnLayout({
   onEditConfig,
   onRemove,
   quillInstance,
+  multiColumnConfig,
+  multiColumnDomNode,
 }: MultiColumnLayoutProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [showInsertMenu, setShowInsertMenu] = useState<string | null>(null);
@@ -49,6 +61,17 @@ export default function MultiColumnLayout({
   const [isContainerHovered, setIsContainerHovered] = useState(false);
   // 删除确认对话框状态
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  // 复制和拖拽相关状态
+  const [showCopyButton, setShowCopyButton] = useState(false);
+  const [copySuccess, setCopySuccess] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragIndicatorY, setDragIndicatorY] = useState<number | null>(null);
+  const [dragIndicatorBounds, setDragIndicatorBounds] = useState<{ left: number; right: number } | null>(null);
+  const dragStartRef = useRef<{
+    startY: number;
+    originalIndex: number;
+    multiColumnValue: MultiColumnValue;
+  } | null>(null);
 
   // 计算每列的宽度和每行的高度
   const columnWidth = `${100 / columns}%`;
@@ -362,6 +385,258 @@ export default function MultiColumnLayout({
     };
   }, [isResizing, columns, rows, editable, onConfigUpdate]);
 
+  // 复制 multi-column 的 delta 到剪切板
+  const handleCopy = useCallback(async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    if (!multiColumnConfig) {
+      console.warn('MultiColumnLayout: multiColumnConfig is not provided');
+      return;
+    }
+
+    // 构建 Quill delta 格式
+    const delta = {
+      insert: {
+        multiColumn: {
+          columns: multiColumnConfig.columns,
+          rows: multiColumnConfig.rows,
+          height: multiColumnConfig.height,
+          items: multiColumnConfig.items || [],
+        }
+      }
+    };
+
+    // 转换为 JSON 字符串
+    const deltaJson = JSON.stringify(delta, null, 2);
+
+    try {
+      // 使用 Clipboard API 复制到剪切板
+      await navigator.clipboard.writeText(deltaJson);
+      console.log('MultiColumn delta copied to clipboard:', deltaJson);
+      
+      // 显示复制成功提示
+      setCopySuccess(true);
+      setTimeout(() => {
+        setCopySuccess(false);
+      }, 2000); // 2秒后隐藏提示
+    } catch (err) {
+      console.error('Failed to copy to clipboard:', err);
+      // 降级方案：使用传统的复制方法
+      const textArea = document.createElement('textarea');
+      textArea.value = deltaJson;
+      textArea.style.position = 'fixed';
+      textArea.style.left = '-999999px';
+      document.body.appendChild(textArea);
+      textArea.select();
+      try {
+        document.execCommand('copy');
+        console.log('MultiColumn delta copied to clipboard (fallback)');
+        
+        // 显示复制成功提示
+        setCopySuccess(true);
+        setTimeout(() => {
+          setCopySuccess(false);
+        }, 2000);
+      } catch (fallbackErr) {
+        console.error('Fallback copy failed:', fallbackErr);
+      }
+      document.body.removeChild(textArea);
+    }
+  }, [multiColumnConfig]);
+
+  // 根据鼠标Y坐标获取 Quill 索引位置
+  const getIndexFromY = useCallback((y: number): number | null => {
+    const quill = getGlobalQuillInstance();
+    if (!quill) return null;
+
+    try {
+      const container = quill.container;
+      if (!container) return null;
+
+      const editorElement = container.querySelector('.ql-editor') as HTMLElement;
+      if (!editorElement) return null;
+
+      const editorRect = editorElement.getBoundingClientRect();
+      const relativeY = y - editorRect.top;
+
+      // 使用二分查找或线性查找找到最接近的位置
+      const docLength = quill.getLength();
+      let bestIndex = 0;
+      let minDistance = Infinity;
+
+      // 优化：使用步长查找
+      const searchStep = Math.max(1, Math.min(10, Math.floor(docLength / 50)));
+
+      for (let i = 0; i <= docLength; i += searchStep) {
+        try {
+          const bounds = quill.getBounds(i);
+          if (bounds) {
+            const distance = Math.abs(bounds.top - relativeY);
+
+            // 如果鼠标在行的范围内
+            if (relativeY >= bounds.top && relativeY <= bounds.top + bounds.height) {
+              return i;
+            }
+
+            if (distance < minDistance) {
+              minDistance = distance;
+              bestIndex = i;
+            }
+
+            // 如果已经超过目标位置很多，可以提前退出
+            if (bounds.top > relativeY + 50) {
+              break;
+            }
+          }
+        } catch (e) {
+          continue;
+        }
+      }
+
+      // 如果没有找到精确匹配，返回最接近的位置
+      if (minDistance < 50) {
+        return bestIndex;
+      }
+
+      // 如果鼠标在文档下方，返回文档末尾
+      if (relativeY > editorRect.height) {
+        return Math.max(0, docLength - 1);
+      }
+
+      return 0;
+    } catch (e) {
+      console.error('Error getting index from Y:', e);
+      return null;
+    }
+  }, []);
+
+  // 处理拖拽开始
+  const handleDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!multiColumnConfig || !multiColumnDomNode) {
+      console.warn('MultiColumnLayout: multiColumnConfig or multiColumnDomNode is not provided for drag');
+      return;
+    }
+
+    const quill = getGlobalQuillInstance();
+    if (!quill) {
+      console.warn('MultiColumnLayout: Quill instance not found');
+      return;
+    }
+
+    // 找到当前多列布局 blot 的位置
+    const blot = (quill as any).scroll.find(multiColumnDomNode, true);
+    if (!blot) {
+      console.warn('MultiColumnLayout: MultiColumn blot not found');
+      return;
+    }
+
+    const originalIndex = blot.offset((quill as any).scroll);
+    
+    // 保存拖拽开始信息
+    dragStartRef.current = {
+      startY: e.clientY,
+      originalIndex,
+      multiColumnValue: {
+        columns: multiColumnConfig.columns,
+        rows: multiColumnConfig.rows,
+        height: multiColumnConfig.height,
+        items: multiColumnConfig.items || [],
+      },
+    };
+
+    setIsDragging(true);
+    setDragIndicatorY(e.clientY);
+
+    // 添加全局鼠标移动和释放事件监听器
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const quill = getGlobalQuillInstance();
+      if (!quill) return;
+
+      const newIndex = getIndexFromY(moveEvent.clientY);
+      if (newIndex !== null) {
+        // 获取新位置的边界，用于显示指示器
+        try {
+          const bounds = quill.getBounds(newIndex);
+          if (bounds) {
+            const container = quill.container;
+            const editorElement = container?.querySelector('.ql-editor') as HTMLElement;
+            if (editorElement) {
+              const editorRect = editorElement.getBoundingClientRect();
+              // 显示在行的顶部
+              setDragIndicatorY(editorRect.top + bounds.top);
+              // 设置指示线的左右边界为编辑器的边界
+              setDragIndicatorBounds({
+                left: editorRect.left,
+                right: editorRect.right,
+              });
+            } else {
+              setDragIndicatorY(moveEvent.clientY);
+              setDragIndicatorBounds(null);
+            }
+          } else {
+            setDragIndicatorY(moveEvent.clientY);
+            setDragIndicatorBounds(null);
+          }
+        } catch (e) {
+          setDragIndicatorY(moveEvent.clientY);
+          setDragIndicatorBounds(null);
+        }
+      }
+    };
+
+    const handleMouseUp = (upEvent: MouseEvent) => {
+      const newIndex = getIndexFromY(upEvent.clientY);
+      
+      if (dragStartRef.current && newIndex !== null) {
+        const { originalIndex, multiColumnValue } = dragStartRef.current;
+        
+        // 如果位置发生了变化
+        if (newIndex !== originalIndex) {
+          try {
+            // 计算正确的插入位置
+            // 如果新位置在旧位置之后，删除旧位置后新位置会减1
+            let insertIndex = newIndex;
+            if (newIndex > originalIndex) {
+              insertIndex = newIndex - 1;
+            }
+
+            // 先删除旧位置的多列布局
+            quill.deleteText(originalIndex, 1, 'user');
+            
+            // 在新位置插入
+            quill.insertEmbed(insertIndex, 'multiColumn', multiColumnValue, 'user');
+            
+            // 将光标移动到新插入的多列布局之后
+            setTimeout(() => {
+              try {
+                quill.setSelection(insertIndex + 1, 0, 'user');
+              } catch (err) {
+                // 忽略设置光标错误
+              }
+            }, 0);
+          } catch (error) {
+            console.error('Error moving multiColumn:', error);
+          }
+        }
+      }
+
+      // 清理
+      setIsDragging(false);
+      setDragIndicatorY(null);
+      setDragIndicatorBounds(null);
+      dragStartRef.current = null;
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+  }, [multiColumnConfig, multiColumnDomNode, getIndexFromY]);
+
   // 计算总单元格数
   const totalCells = columns * rows;
   
@@ -398,10 +673,119 @@ export default function MultiColumnLayout({
           borderRadius: '8px',
           backgroundColor: '#ffffff',
           boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
+          ...(isDragging && {
+            opacity: 0.5,
+            cursor: 'grabbing',
+          }),
         }}
-        onMouseEnter={() => setIsContainerHovered(true)}
-        onMouseLeave={() => setIsContainerHovered(false)}
+        onMouseEnter={(e) => {
+          e.stopPropagation();
+          setIsContainerHovered(true);
+          setShowCopyButton(true);
+        }}
+        onMouseLeave={(e) => {
+          e.stopPropagation();
+          setIsContainerHovered(false);
+          if (!isDragging) {
+            setShowCopyButton(false);
+          }
+        }}
       >
+        {/* 拖拽按钮 */}
+        {multiColumnConfig && multiColumnDomNode && (
+          <button
+            onMouseDown={handleDragStart}
+            className="multi-column-drag-button"
+            style={{
+              position: 'absolute',
+              top: '8px',
+              right: (() => {
+                let offset = 8;
+                if (onRemove) offset += 32;
+                if (showCopyButton && multiColumnConfig) offset += 32;
+                return `${offset}px`;
+              })(),
+              width: '24px',
+              height: '24px',
+              borderRadius: '50%',
+              border: 'none',
+              backgroundColor: 'rgba(0, 0, 0, 0.5)',
+              color: 'white',
+              cursor: 'grab',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 300,
+              fontSize: '14px',
+              lineHeight: '1',
+              transition: 'opacity 0.2s, background-color 0.2s',
+              opacity: showCopyButton ? 1 : 0,
+              pointerEvents: showCopyButton ? 'auto' : 'none',
+            }}
+            title="拖拽多列布局"
+            aria-label="拖拽多列布局"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="5 9 2 12 5 15"></polyline>
+              <polyline points="9 5 12 2 15 5"></polyline>
+              <polyline points="15 19 12 22 9 19"></polyline>
+              <polyline points="19 9 22 12 19 15"></polyline>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <line x1="12" y1="2" x2="12" y2="22"></line>
+            </svg>
+          </button>
+        )}
+
+        {/* 复制按钮 */}
+        {multiColumnConfig && (
+          <button
+            onClick={handleCopy}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            className="multi-column-copy-button"
+            style={{
+              position: 'absolute',
+              top: '8px',
+              right: (() => {
+                let offset = 8;
+                if (onRemove) offset += 32;
+                return `${offset}px`;
+              })(),
+              width: '24px',
+              height: '24px',
+              borderRadius: '50%',
+              border: 'none',
+              backgroundColor: copySuccess ? 'rgba(34, 197, 94, 0.8)' : 'rgba(0, 0, 0, 0.5)',
+              color: 'white',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 300,
+              fontSize: '14px',
+              lineHeight: '1',
+              transition: 'opacity 0.2s, background-color 0.2s',
+              opacity: showCopyButton ? 1 : 0,
+              pointerEvents: showCopyButton ? 'auto' : 'none',
+            }}
+            title={copySuccess ? "复制成功！" : "复制多列布局"}
+            aria-label="复制多列布局"
+          >
+            {copySuccess ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+            )}
+          </button>
+        )}
+
         {/* 编辑配置按钮 */}
         {editable && onEditConfig && (
           <button
@@ -458,10 +842,10 @@ export default function MultiColumnLayout({
             }}
             style={{
               position: 'absolute',
-              top: '4px',
-              right: '4px',
-              width: '20px',
-              height: '20px',
+              top: '8px',
+              right: '8px',
+              width: '24px',
+              height: '24px',
               borderRadius: '50%',
               border: 'none',
               backgroundColor: 'rgba(0, 0, 0, 0.5)',
@@ -470,12 +854,12 @@ export default function MultiColumnLayout({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              zIndex: 100,
+              zIndex: 300,
               fontSize: '14px',
               lineHeight: '1',
               transition: 'opacity 0.2s, background-color 0.2s',
-              opacity: isContainerHovered ? 1 : 0,
-              pointerEvents: isContainerHovered ? 'auto' : 'none',
+              opacity: showCopyButton ? 1 : 0,
+              pointerEvents: showCopyButton ? 'auto' : 'none',
             }}
             onMouseEnter={(e) => {
               e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.8)';
@@ -767,6 +1151,24 @@ export default function MultiColumnLayout({
       )}
       </div>
       
+      {/* 拖拽指示器 */}
+      {isDragging && dragIndicatorY !== null && dragIndicatorBounds && (
+        <div
+          style={{
+            position: 'fixed',
+            left: `${dragIndicatorBounds.left}px`,
+            width: `${dragIndicatorBounds.right - dragIndicatorBounds.left}px`,
+            top: `${dragIndicatorY}px`,
+            height: '2px',
+            backgroundColor: '#3b82f6',
+            zIndex: 10000,
+            pointerEvents: 'none',
+            boxShadow: '0 2px 8px rgba(59, 130, 246, 0.6)',
+            borderRadius: '2px',
+          }}
+        />
+      )}
+
       {/* 删除确认对话框 */}
       <DeleteConfirmDialog
         show={showDeleteConfirm}

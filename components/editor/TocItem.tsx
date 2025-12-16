@@ -15,7 +15,7 @@ interface TocItemProps {
   userItems: TocItem[];
   onItemClick: (item: TocItem) => Promise<void>;
   onStartEditing: (item: TocItem) => void;
-  onFinishEditing: () => void;
+  onFinishEditing: (titleOverride?: string) => void;
   onCancelEditing: () => void;
   onSetEditingTitle: (title: string) => void;
   onCreateNewDoc: (parentId: number | null, isPublic: boolean) => void;
@@ -47,7 +47,34 @@ export function TocItemComponent({
   const isEditing = editingItemId === item.id;
   const isSelected = selectedItem?.id === item.id;
   const itemRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const isEnterKeyRef = useRef(false); // 标记是否按了 Enter 键
   const { dragState, startDrag, setTargetItem, endDrag, updateDragPosition } = useDrag();
+  
+  // 使用原生事件监听器处理键盘事件
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input || !isEditing) return;
+    
+    const handleNativeKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && e.target === input) {
+        const currentValue = (e.target as HTMLInputElement).value;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        isEnterKeyRef.current = true;
+        // 直接从输入框获取当前值，避免状态更新延迟问题
+        onFinishEditing(currentValue);
+      }
+    };
+    
+    // 使用捕获阶段确保在其他监听器之前处理
+    input.addEventListener('keydown', handleNativeKeyDown, true);
+    
+    return () => {
+      input.removeEventListener('keydown', handleNativeKeyDown, true);
+    };
+  }, [isEditing, item.id, onFinishEditing]);
   const dragStateRef = useRef(dragState);
   const dragOffsetRef = useRef<{ x: number; y: number } | null>(null);
   const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -567,20 +594,50 @@ export function TocItemComponent({
       >
         {isEditing ? (
           <input
+            ref={inputRef}
             type="text"
             value={editingTitle}
-            onChange={(e) => onSetEditingTitle(e.target.value)}
-            onBlur={onFinishEditing}
+            onChange={(e) => {
+              onSetEditingTitle(e.target.value);
+            }}
+            onBlur={(e) => {
+              const currentValue = e.target.value;
+              // 如果按了 Enter 键，不执行 blur 处理（因为已经在 onKeyDown 中处理了）
+              if (isEnterKeyRef.current) {
+                isEnterKeyRef.current = false;
+                return;
+              }
+              // 直接从输入框获取当前值，避免状态更新延迟问题
+              onFinishEditing(currentValue);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
-                onFinishEditing();
+                const currentValue = (e.target as HTMLInputElement).value;
+                e.preventDefault(); // 阻止默认行为（防止表单提交）
+                e.stopPropagation(); // 阻止事件冒泡
+                isEnterKeyRef.current = true; // 标记按了 Enter 键
+                // 直接从输入框获取当前值，避免状态更新延迟问题
+                onFinishEditing(currentValue);
               } else if (e.key === 'Escape') {
+                e.preventDefault(); // 阻止默认行为
+                e.stopPropagation(); // 阻止事件冒泡
                 onCancelEditing();
+              }
+            }}
+            onKeyPress={(e) => {
+              if (e.key === 'Enter') {
+                const currentValue = (e.target as HTMLInputElement).value;
+                e.preventDefault();
+                e.stopPropagation();
+                isEnterKeyRef.current = true;
+                // 直接从输入框获取当前值，避免状态更新延迟问题
+                onFinishEditing(currentValue);
               }
             }}
             autoFocus
             className="flex-1 px-2 py-1 border border-blue-500 rounded text-sm"
             onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
           />
         ) : (
           <>

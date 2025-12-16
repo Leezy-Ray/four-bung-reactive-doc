@@ -36,6 +36,7 @@ export interface ChartDataProps {
     yAxisMax?: number;
   }) => void;
   onDelete?: () => void;
+  chartDomNode?: HTMLElement; // 图表所在的 DOM 节点（用于拖拽功能）
 }
 
 export type EditingField = 'yAxisRange' | 'startYear' | 'endYear' | null;

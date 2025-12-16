@@ -11,7 +11,7 @@ interface UseDocumentOperationsOptions {
   selectedItem: TocItem | null;
   setTocItems: (items: TocItem[] | ((prev: TocItem[]) => TocItem[])) => void;
   setUserItems: (items: TocItem[] | ((prev: TocItem[]) => TocItem[])) => void;
-  setSelectedItem: (item: TocItem | null) => void;
+  setSelectedItem: (item: TocItem | null | ((prev: TocItem | null) => TocItem | null)) => void;
   saveCurrentContent: () => Promise<void>;
 }
 
@@ -199,6 +199,19 @@ export function useDocumentOperations({
 
       const result = await response.json();
       if (result.success) {
+        // 先直接更新 selectedItem 的标题（如果当前选中的是正在更新的项）
+        if (selectedItem && selectedItem.id === itemId) {
+          setSelectedItem((prevItem: TocItem | null) => {
+            if (prevItem && prevItem.id === itemId) {
+              return {
+                ...prevItem,
+                title: newTitle,
+              };
+            }
+            return prevItem;
+          });
+        }
+
         // 根据文档类型重新加载对应的树
         if (isPublic) {
           // 公共文档：重新加载公共节点树
@@ -210,10 +223,14 @@ export function useDocumentOperations({
             const updatedTree = preserveContent(tocItems, convertedData);
             setTocItems(updatedTree);
 
-            // 同步更新 selectedItem（保留内容）
+            // 同步更新 selectedItem（保留内容和所有属性）
             const updatedNode = findNode(updatedTree, itemId);
             if (updatedNode && selectedItem && selectedItem.id === itemId) {
-              setSelectedItem(updatedNode);
+              // 保留 selectedItem 的 content 和其他属性
+              setSelectedItem({
+                ...updatedNode,
+                content: selectedItem.content,
+              });
             }
           }
         } else {
@@ -237,10 +254,14 @@ export function useDocumentOperations({
             const updatedTree = preserveContent(userItems, convertedData);
             setUserItems(updatedTree);
 
-            // 同步更新 selectedItem（保留内容）
+            // 同步更新 selectedItem（保留内容和所有属性）
             const updatedNode = findNode(updatedTree, itemId);
             if (updatedNode && selectedItem && selectedItem.id === itemId) {
-              setSelectedItem(updatedNode);
+              // 保留 selectedItem 的 content 和其他属性
+              setSelectedItem({
+                ...updatedNode,
+                content: selectedItem.content,
+              });
             }
           }
         }
@@ -261,9 +282,11 @@ export function useDocumentOperations({
   }, []);
 
   // 完成编辑标题
-  const finishEditingTitle = useCallback(() => {
-    if (editingItemId !== null && editingTitle.trim()) {
-      updateItemTitle(editingItemId, editingTitle.trim());
+  const finishEditingTitle = useCallback((titleOverride?: string) => {
+    // 使用传入的标题覆盖值，如果没有传入则使用状态值
+    const finalTitle = titleOverride !== undefined ? titleOverride : editingTitle;
+    if (editingItemId !== null && finalTitle.trim()) {
+      updateItemTitle(editingItemId, finalTitle.trim());
     }
     setEditingItemId(null);
     setEditingTitle('');

@@ -18,8 +18,9 @@ export function convertPublicToTocItems(items: any[]): TocItem[] {
 
 /**
  * 将 API 返回的数据转换为 TocItem 格式（私有文档）
+ * 导出供其他模块使用
  */
-function convertToTocItems(items: any[]): TocItem[] {
+export function convertToTocItems(items: any[]): TocItem[] {
   return items.map(item => {
     const nodeId = item.id;
     const documentId = item.documentId;

@@ -286,6 +286,13 @@ export class MultiColumnBlot extends BlockEmbed {
         editable,
         quillInstance: quill,
         onEditConfig: wrappedOnEditConfig,
+        multiColumnConfig: {
+          columns: value.columns,
+          rows: value.rows || 1,
+          height: value.height,
+          items: value.items,
+        },
+        multiColumnDomNode: domNode,
         onConfigUpdate: (newConfig: { columns: number; rows: number; height: string }) => {
           // 重新计算所有 items 的 cellId，按照新的列数重新分配位置
           // 首先，收集所有有效的 items（有内容的）

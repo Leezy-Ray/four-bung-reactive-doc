@@ -29,13 +29,14 @@ export async function GET(request: NextRequest) {
 
     const userId = session.user.id as number;
 
-    // 确保用户有"我的文档"根目录
+    // 确保用户有"我的文档"根目录（只检查未删除的）
     const existingRoot = await db.select()
       .from(nodesUser)
       .where(
         and(
           eq(nodesUser.ownerId, userId),
-          isNull(nodesUser.parentId)
+          isNull(nodesUser.parentId),
+          isNull(nodesUser.deletedAt) // 只检查未删除的根目录
         )
       )
       .limit(1);
@@ -54,10 +55,17 @@ export async function GET(request: NextRequest) {
       const folderList = await getUserFolders(userId);
       return NextResponse.json({ success: true, data: folderList });
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error fetching nodes-user:', error);
+    console.error('Error stack:', error?.stack);
+    console.error('Error message:', error?.message);
+    console.error('Error code:', error?.code);
     return NextResponse.json(
-      { success: false, error: 'Failed to fetch nodes-user' },
+      { 
+        success: false, 
+        error: error?.message || 'Failed to fetch nodes-user',
+        details: process.env.NODE_ENV === 'development' ? error?.stack : undefined
+      },
       { status: 500 }
     );
   }
@@ -92,10 +100,13 @@ export async function POST(request: NextRequest) {
     if (documentId) {
       // 创建带文档的节点（使用事务确保一致性）
       const result = await db.transaction(async (tx) => {
-        // 获取父节点信息
+        // 获取父节点信息（只查询未删除的）
         const parentFolder = await tx.select()
           .from(nodesUser)
-          .where(eq(nodesUser.id, parentId))
+          .where(and(
+            eq(nodesUser.id, parentId),
+            isNull(nodesUser.deletedAt) // 只查询未删除的节点
+          ))
           .limit(1)
           .then(r => r[0]);
 
@@ -103,7 +114,7 @@ export async function POST(request: NextRequest) {
           throw new Error('Parent folder not found');
         }
 
-        // 获取排序顺序
+        // 获取排序顺序（只查询未删除的节点）
         const conditions = [];
         if (parentId === null) {
           conditions.push(isNull(nodesUser.parentId));
@@ -111,6 +122,7 @@ export async function POST(request: NextRequest) {
           conditions.push(eq(nodesUser.parentId, parentId));
         }
         conditions.push(eq(nodesUser.ownerId, userId));
+        conditions.push(isNull(nodesUser.deletedAt)); // 只查询未删除的节点
         
         const existingNodes = await tx.select()
           .from(nodesUser)

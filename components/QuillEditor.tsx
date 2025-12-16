@@ -283,6 +283,172 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             }
           }
 
+          // 使用 Quill 的 clipboard matcher API 处理粘贴的 JSON 文本
+          // 这是更可靠的方式，因为它在 Quill 的 clipboard 模块内部处理
+          const clipboard = quill.getModule('clipboard');
+          if (clipboard) {
+            // 添加 matcher 来处理 chart 和 multiColumn delta JSON
+            // Node.TEXT_NODE 的值是 3
+            clipboard.addMatcher(3, (node: any, delta: any) => {
+              const text = node.data;
+              if (!text || !text.trim()) {
+                return delta;
+              }
+
+              // 尝试解析粘贴的文本，检查是否是 chart 或 multiColumn delta JSON
+              try {
+                const json = JSON.parse(text.trim());
+                
+                // 检查是否是 chart delta 格式
+                if (json && json.insert && json.insert.chart) {
+                  const chartValue = json.insert.chart;
+                  
+                  // 验证 chart 值是否有效
+                  if (chartValue && typeof chartValue.metricId === 'number') {
+                    // 返回包含 chart embed 的新 delta
+                    const Delta = Quill.import('delta');
+                    return new Delta().insert({ chart: chartValue });
+                  }
+                }
+                
+                // 检查是否是 multiColumn delta 格式
+                if (json && json.insert && json.insert.multiColumn) {
+                  const multiColumnValue = json.insert.multiColumn;
+                  
+                  // 验证 multiColumn 值是否有效
+                  if (multiColumnValue && 
+                      typeof multiColumnValue.columns === 'number' && 
+                      typeof multiColumnValue.rows === 'number' &&
+                      typeof multiColumnValue.height === 'string') {
+                    
+                    console.log('Detected multiColumn paste via matcher:', multiColumnValue);
+                    
+                    // 返回包含 multiColumn embed 的新 delta
+                    const Delta = Quill.import('delta');
+                    return new Delta().insert({ multiColumn: multiColumnValue });
+                  }
+                }
+              } catch (e) {
+                // 不是有效的 JSON 或不是 chart/multiColumn delta，返回原始 delta
+              }
+              
+              return delta;
+            });
+          }
+          
+          // 同时保留 DOM 事件监听器作为备用方案（使用捕获阶段）
+          const handlePaste = (e: ClipboardEvent) => {
+            const clipboardData = e.clipboardData;
+            if (!clipboardData) {
+              return;
+            }
+
+            const pastedText = clipboardData.getData('text/plain');
+            if (!pastedText || !pastedText.trim()) {
+              return;
+            }
+
+            // 尝试解析粘贴的文本，检查是否是 chart 或 multiColumn delta JSON
+            try {
+              const json = JSON.parse(pastedText.trim());
+              
+              // 检查是否是 chart delta 格式
+              if (json && json.insert && json.insert.chart) {
+                const chartValue = json.insert.chart;
+                
+                // 验证 chart 值是否有效
+                if (chartValue && typeof chartValue.metricId === 'number') {
+                  // 使用 Quill 官方 API 获取光标位置
+                  const selection = quill.getSelection(true);
+                  
+                  if (!selection) {
+                    return;
+                  }
+                  
+                  // 完全阻止默认粘贴行为
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.stopImmediatePropagation();
+                  
+                  const insertIndex = selection.index;
+                  
+                  // 删除选中的内容（如果有）
+                  if (selection.length > 0) {
+                    quill.deleteText(selection.index, selection.length, 'user');
+                  }
+                  
+                  // 使用 Quill 官方 API 插入 chart blot
+                  quill.insertEmbed(insertIndex, 'chart', chartValue, 'user');
+                  
+                  // 将光标移动到插入的 chart 之后
+                  quill.setSelection(insertIndex + 1, 0, 'user');
+                  
+                  return false;
+                }
+              }
+              
+              // 检查是否是 multiColumn delta 格式
+              if (json && json.insert && json.insert.multiColumn) {
+                const multiColumnValue = json.insert.multiColumn;
+                
+                // 验证 multiColumn 值是否有效
+                if (multiColumnValue && 
+                    typeof multiColumnValue.columns === 'number' && 
+                    typeof multiColumnValue.rows === 'number' &&
+                    typeof multiColumnValue.height === 'string') {
+                  
+                  console.log('Detected multiColumn paste via DOM event:', multiColumnValue);
+                  
+                  // 使用 Quill 官方 API 获取光标位置
+                  const selection = quill.getSelection(true);
+                  
+                  if (!selection) {
+                    console.warn('No selection found for multiColumn paste');
+                    return;
+                  }
+                  
+                  // 完全阻止默认粘贴行为
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.stopImmediatePropagation();
+                  
+                  const insertIndex = selection.index;
+                  
+                  // 删除选中的内容（如果有）
+                  if (selection.length > 0) {
+                    quill.deleteText(selection.index, selection.length, 'user');
+                  }
+                  
+                  console.log('Inserting multiColumn at index:', insertIndex, 'with value:', multiColumnValue);
+                  
+                  // 使用 Quill 官方 API 插入 multiColumn blot
+                  quill.insertEmbed(insertIndex, 'multiColumn', multiColumnValue, 'user');
+                  
+                  // 将光标移动到插入的 multiColumn 之后
+                  quill.setSelection(insertIndex + 1, 0, 'user');
+                  
+                  console.log('MultiColumn inserted successfully');
+                  
+                  return false;
+                } else {
+                  console.warn('Invalid multiColumn value:', multiColumnValue);
+                }
+              }
+            } catch (e) {
+              // 不是有效的 JSON 或不是 chart/multiColumn delta，让 Quill 正常处理
+            }
+          };
+
+          // 在编辑器容器上添加粘贴事件监听器（使用捕获阶段）
+          if (editorRef.current) {
+            editorRef.current.addEventListener('paste', handlePaste, true);
+            
+            // 保存事件处理器引用，以便清理
+            (quill as any).__chartPasteHandler = handlePaste;
+          }
+          
+
+
           // 关键修复：在创建 QuillBinding 之前，必须确保 Quill 和 YJS 都是空的
           // 这样可以避免 QuillBinding 创建时将 Quill 的内容同步到 YJS，导致与服务器端内容合并
           
@@ -598,6 +764,19 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
       return () => {
         // 标记为已取消
         cancelled = true;
+
+        // 清理粘贴事件监听器
+        if (quillRef.current && editorRef.current) {
+          const pasteHandler = (quillRef.current as any).__chartPasteHandler;
+          if (pasteHandler) {
+            editorRef.current.removeEventListener('paste', pasteHandler, true);
+            // 也清理 quill.root 上的监听器
+            if (quillRef.current.root) {
+              quillRef.current.root.removeEventListener('paste', pasteHandler, true);
+            }
+            delete (quillRef.current as any).__chartPasteHandler;
+          }
+        }
 
         // 清理 QuillBinding（但保留 Quill 实例）
         if (bindingRef.current) {

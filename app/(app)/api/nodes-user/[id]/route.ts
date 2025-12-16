@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/app/(auth)/auth';
 import { db } from '@/lib/db/queries';
 import { nodesUser } from '@/lib/db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, and, isNull } from 'drizzle-orm';
 import {
   renameFolder,
   deleteFolder,
@@ -35,7 +35,10 @@ export async function GET(
 
     const folder = await db.select()
       .from(nodesUser)
-      .where(eq(nodesUser.id, folderId))
+      .where(and(
+        eq(nodesUser.id, folderId),
+        isNull(nodesUser.deletedAt) // 只查询未删除的节点
+      ))
       .limit(1);
 
     if (folder.length === 0) {
@@ -89,10 +92,13 @@ export async function PUT(
 
     const userId = session.user.id as number;
 
-    // 获取当前节点信息
+    // 获取当前节点信息（只查询未删除的）
     const currentFolder = await db.select()
       .from(nodesUser)
-      .where(eq(nodesUser.id, folderId))
+      .where(and(
+        eq(nodesUser.id, folderId),
+        isNull(nodesUser.deletedAt) // 只查询未删除的节点
+      ))
       .limit(1);
 
     if (currentFolder.length === 0) {
@@ -129,10 +135,13 @@ export async function PUT(
       );
     }
 
-    // 重新获取目录
+    // 重新获取目录（只查询未删除的）
     const updatedFolder = await db.select()
       .from(nodesUser)
-      .where(eq(nodesUser.id, folderId))
+      .where(and(
+        eq(nodesUser.id, folderId),
+        isNull(nodesUser.deletedAt) // 只查询未删除的节点
+      ))
       .limit(1);
 
     return NextResponse.json({ success: true, data: updatedFolder[0] });

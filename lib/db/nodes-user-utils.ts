@@ -7,6 +7,7 @@
 import { db } from './queries';
 import { nodesUser, type NodesUser } from './schema';
 import { eq, and, isNull, sql, asc, gte, ne } from 'drizzle-orm';
+import { deleteDocument } from './queries';
 
 /**
  * 为用户创建默认的"我的文档"根目录
@@ -55,7 +56,7 @@ export async function createUserDefaultRoot(userId: number): Promise<NodesUser> 
 export async function getUserFolders(userId: number) {
   return await db.select()
     .from(nodesUser)
-    .where(eq(nodesUser.ownerId, userId))
+    .where(and(eq(nodesUser.ownerId, userId), isNull(nodesUser.deletedAt)))
     .orderBy(asc(nodesUser.level), asc(nodesUser.sortOrder), asc(nodesUser.createdAt));
 }
 
@@ -83,7 +84,7 @@ export async function getFolderTree(
 
   const folderList = await db.select()
     .from(nodesUser)
-    .where(and(...conditions))
+    .where(and(...conditions, isNull(nodesUser.deletedAt)))
     .orderBy(asc(nodesUser.sortOrder), asc(nodesUser.createdAt));
 
   // 递归获取子目录
@@ -102,6 +103,7 @@ export async function getFolderTree(
 
 /**
  * 递归获取用户目录树结构（不包含文档内容，轻量级，格式和 nodes 表一样）
+ * 优化版本：一次性查询所有节点，在内存中构建树结构，避免 N+1 查询问题
  * @param userId 用户ID
  * @param parentId 父目录ID，null表示根目录
  * @returns 目录树结构（格式和 getNodeTreeStructure 一样）
@@ -110,42 +112,66 @@ export async function getUserFolderTreeStructure(
   userId: number,
   parentId: number | null = null
 ): Promise<any[]> {
-  const conditions = [];
-  
-  // 父目录条件
-  if (parentId) {
-    conditions.push(eq(nodesUser.parentId, parentId));
-  } else {
-    conditions.push(isNull(nodesUser.parentId));
-  }
-
-  // 所有者条件（必须是当前用户）
-  conditions.push(eq(nodesUser.ownerId, userId));
-
-  const folderList = await db
+  // 一次性查询所有属于该用户的未删除节点（避免递归查询）
+  const allNodes = await db
     .select({
       id: nodesUser.id,
       title: nodesUser.name, // nodes_user 使用 name 字段，但返回时使用 title
       level: nodesUser.level,
       parentId: nodesUser.parentId,
       documentId: nodesUser.documentId,
+      sortOrder: nodesUser.sortOrder,
     })
     .from(nodesUser)
-    .where(and(...conditions))
+    .where(and(
+      eq(nodesUser.ownerId, userId),
+      isNull(nodesUser.deletedAt)
+    ))
     .orderBy(asc(nodesUser.sortOrder));
-
-  const result: any[] = [];
-  for (const item of folderList) {
-    const children = await getUserFolderTreeStructure(userId, item.id);
-    result.push({
-      id: item.id,
-      title: item.title,
-      level: item.level,
-      documentId: item.documentId, // 包含 documentId
-      children: children.length > 0 ? children : undefined,
+  
+  // 在内存中构建树结构
+  const nodeMap = new Map<number, any>();
+  const rootNodes: any[] = [];
+  
+  // 第一遍：创建所有节点的映射
+  allNodes.forEach(node => {
+    nodeMap.set(node.id, {
+      id: node.id,
+      title: node.title,
+      level: node.level,
+      documentId: node.documentId,
+      children: [],
     });
+  });
+  
+  // 第二遍：构建父子关系
+  allNodes.forEach(node => {
+    const nodeObj = nodeMap.get(node.id)!;
+    if (node.parentId === null) {
+      rootNodes.push(nodeObj);
+    } else {
+      const parent = nodeMap.get(node.parentId);
+      if (parent) {
+        parent.children.push(nodeObj);
+      }
+    }
+  });
+  
+  // 如果指定了 parentId，返回该节点的子节点树
+  if (parentId !== null) {
+    const targetNode = nodeMap.get(parentId);
+    return targetNode ? targetNode.children : [];
   }
-  return result;
+  
+  // 清理空的 children 数组
+  const cleanTree = (nodes: any[]): any[] => {
+    return nodes.map(node => ({
+      ...node,
+      children: node.children.length > 0 ? cleanTree(node.children) : undefined,
+    }));
+  };
+  
+  return cleanTree(rootNodes);
 }
 
 
@@ -255,33 +281,68 @@ export async function createFolder(
 }
 
 /**
- * 删除目录（级联删除子目录和文档）
+ * 软删除目录（移动到回收站）
  * @param folderId 目录ID
- * @param userId 用户ID（保留参数以保持接口一致性，但不进行权限检查）
+ * @param userId 用户ID（删除者）
  */
 export async function deleteFolder(folderId: number, userId: number) {
-  // 使用事务确保 nodes_user 和 documents_private 的删除是原子性的
+  // 使用事务确保删除操作的原子性
   await db.transaction(async (tx) => {
-    // 1. 获取要删除的节点信息
+    // 1. 获取要删除的节点信息（未删除的）
     const folder = await tx.select()
       .from(nodesUser)
-      .where(eq(nodesUser.id, folderId))
+      .where(and(eq(nodesUser.id, folderId), isNull(nodesUser.deletedAt)))
       .limit(1);
 
     if (folder.length === 0) {
       throw new Error('目录不存在');
     }
 
-    // 私有目录不做权限管理，移除权限检查
+    const now = new Date();
+    const folderPath = folder[0].path || '';
 
+    // 2. 使用路径匹配批量软删除所有子节点（优化性能）
+    // 先删除所有子节点（路径以 folderPath + '/' 开头的节点）
+    if (folderPath) {
+      await tx.update(nodesUser)
+        .set({ deletedAt: now })
+        .where(and(
+          sql`${nodesUser.path} LIKE ${folderPath + '/%'}`,
+          eq(nodesUser.ownerId, userId),
+          isNull(nodesUser.deletedAt)
+        ));
+    }
+
+    // 3. 软删除当前节点
+    await tx.update(nodesUser)
+      .set({ deletedAt: now })
+      .where(eq(nodesUser.id, folderId));
+
+    // 4. 记录到回收站（只记录当前节点，子节点会在恢复时自动恢复）
     const documentId = folder[0].documentId;
-
-    // 2. 删除 nodes_user 节点（级联删除会处理子节点）
-    await tx.delete(nodesUser).where(eq(nodesUser.id, folderId));
-
-    // 3. 删除对应的 documents_private（一个 documents_private 只对应一个 nodes_user）
+    const { trash } = await import('./schema');
     const { documentsPrivate } = await import('./schema');
-    await tx.delete(documentsPrivate).where(eq(documentsPrivate.id, documentId));
+    
+    // 获取文档标题
+    const [doc] = await tx.select()
+      .from(documentsPrivate)
+      .where(eq(documentsPrivate.id, documentId))
+      .limit(1);
+    
+    const documentTitle = doc?.title || null;
+    
+    // 记录到回收站
+    await tx.insert(trash).values({
+      documentId: documentId,
+      documentType: 'private',
+      nodeId: folderId,
+      nodeType: 'private',
+      deletedBy: userId,
+      deletedAt: now,
+      originalPath: folderPath || null,
+      originalParentId: folder[0].parentId,
+      documentTitle: documentTitle,
+    });
   });
 }
 

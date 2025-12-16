@@ -317,6 +317,29 @@ export default function EditorLayout({
             autoSaveEnabled={autoSaveEnabled}
             onToggleAutoSave={setAutoSaveEnabled}
             session={session}
+            onReloadTree={async (documentType: 'public' | 'private') => {
+              try {
+                if (documentType === 'public') {
+                  // 重新加载公共目录
+                  const nodesResponse = await fetch('/api/nodes?tree=true&includeContent=false');
+                  const nodesResult = await nodesResponse.json();
+                  if (nodesResult.success) {
+                    const { convertPublicToTocItems } = await import('@/hooks/useEditorData');
+                    setTocItems(convertPublicToTocItems(nodesResult.data));
+                  }
+                } else {
+                  // 重新加载私有目录
+                  const nodesUserResponse = await fetch('/api/nodes-user?tree=true&includeContent=false');
+                  const nodesUserResult = await nodesUserResponse.json();
+                  if (nodesUserResult.success) {
+                    const { convertToTocItems } = await import('@/hooks/useEditorData');
+                    setUserItems(convertToTocItems(nodesUserResult.data || []));
+                  }
+                }
+              } catch (error) {
+                console.error('Error reloading tree:', error);
+              }
+            }}
             onSelectDocument={async (documentId, isPublic) => {
               // 防止重复加载：如果当前选中的文档就是目标文档，直接返回
               if (selectedItem && selectedItem.documentId === documentId) {

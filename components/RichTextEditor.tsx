@@ -111,7 +111,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
 
     // 使用 fetch with keepalive 进行同步保存（适用于页面卸载场景）
     // keepalive: true 允许在页面卸载后继续发送请求，这是最可靠的方式
-    const saveWithKeepalive = useCallback((content: ContentDelta, updateLocalState: boolean = false) => {
+    const saveWithKeepalive = useCallback((content: ContentDelta, updateLocalState: boolean = false, suppressErrors: boolean = false) => {
       const currentItemId = documentId || itemId;
       if (!currentItemId) {
         console.warn('[KEEPALIVE_SAVE] 无法保存：缺少 documentId 或 itemId');
@@ -125,6 +125,11 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         
         const data = JSON.stringify({ content });
         
+        // 检查组件是否已卸载，如果已卸载则不再发起fetch请求
+        if (!isMountedRef.current) {
+          return false;
+        }
+        
         // 使用 fetch with keepalive 进行保存（允许在页面卸载后继续发送请求）
         // keepalive: true 确保即使页面关闭，请求也会被发送
         fetch(url, {
@@ -133,6 +138,11 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           body: data,
           keepalive: true, // 关键：允许在页面卸载后继续发送请求
         }).then((response) => {
+          // 检查组件是否仍然挂载，如果已卸载则不更新状态
+          if (!isMountedRef.current) {
+            return;
+          }
+          
           if (response.ok) {
             console.log('[KEEPALIVE_SAVE] 保存成功', { url });
             // 如果需要在保存成功后更新本地状态，调用 onSave
@@ -149,7 +159,12 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
             console.warn('[KEEPALIVE_SAVE] 保存失败，状态码:', response.status);
           }
         }).catch((error) => {
-          console.error('[KEEPALIVE_SAVE] 保存异常:', error);
+          // 如果suppressErrors为true（如从visibilitychange调用），或者在组件卸载时，静默处理错误
+          // 这是因为在页面隐藏/卸载时，fetch失败是浏览器的预期行为
+          if (!suppressErrors && isMountedRef.current) {
+            console.error('[KEEPALIVE_SAVE] 保存异常:', error);
+          }
+          // 否则静默忽略错误，因为在页面隐藏/卸载时fetch失败是预期的
         });
         
         // 返回 true 表示请求已发送（即使可能还未完成）
@@ -178,19 +193,20 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
             hasSavedOnDisconnectRef.current = true;
             
             // 使用 fetch with keepalive 进行保存（最可靠的方式）
-            const saved = saveWithKeepalive(currentContent);
+            // 第三个参数为 true，表示在页面卸载时如果fetch失败，静默处理错误（不显示到console）
+            const saved = saveWithKeepalive(currentContent, false, true);
             
             if (!saved && onSave) {
               // 如果 keepalive 保存失败，尝试异步保存（可能无法完成，但至少尝试）
               const saveResult = onSave(currentContent);
               if (saveResult && typeof saveResult.catch === 'function') {
                 saveResult.catch((error: any) => {
-                  console.error('页面卸载时异步保存失败:', error);
+                  // 页面卸载时的错误也静默处理，因为这是预期的行为
                 });
               }
             }
           } catch (error) {
-            console.error('页面卸载时保存失败:', error);
+            // 页面卸载时的错误静默处理，因为这是预期的行为
           }
         }
       };
@@ -203,6 +219,11 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           // 检查是否正在切换文档（通过检查 provider 是否正在清理）
           if (providerRef.current && (providerRef.current as any)._isCleaningUp) {
             // 如果正在清理，说明正在切换文档，不在这里保存
+            return;
+          }
+          
+          // 检查组件是否已卸载，如果已卸载则不再执行保存操作
+          if (!isMountedRef.current) {
             return;
           }
           
@@ -219,7 +240,8 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
               
               // 使用 fetch with keepalive 保存（可靠，支持 PUT 方法）
               // 注意：在 visibilitychange 中，我们可以等待保存完成并更新本地状态
-              const saved = saveWithKeepalive(currentContent, true); // 第二个参数为 true，表示保存成功后更新本地状态
+              // 第三个参数为 true，表示在页面隐藏时如果fetch失败，静默处理错误（不显示到console）
+              const saved = saveWithKeepalive(currentContent, true, true); // 第二个参数为 true，表示保存成功后更新本地状态；第三个参数为 true，表示静默处理错误
               
               if (!saved && onSave) {
                 // 如果 keepalive 保存失败，使用异步保存
@@ -507,12 +529,12 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
 
         // 监听连接状态
         const handleStatus = (event: { status: string }) => {
-          console.log(`${logPrefix} WebSocket 状态变化:`, event.status);
+  
           if (event.status === 'connected') {
-            console.log(`${logPrefix} ✅ WebSocket 已连接`);
+      
             setIsReady(true);
           } else if (event.status === 'disconnected') {
-            console.log(`${logPrefix} ❌ WebSocket 已断开`);
+
             setIsReady(false);
             // 断开连接时尝试保存
             handleDisconnect();
@@ -521,9 +543,9 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
 
         // 监听同步状态
         const handleSync = (isSynced: boolean) => {
-          console.log(`${logPrefix} WebSocket 同步状态:`, isSynced ? '已同步' : '未同步');
+        
           if (isSynced) {
-            console.log(`${logPrefix} ✅ WebSocket 同步完成`);
+           
             setIsReady(true);
           }
         };

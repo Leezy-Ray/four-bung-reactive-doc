@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { asc, eq, and, inArray, gte, lte, isNull, desc } from "drizzle-orm";
+import { asc, eq, and, inArray, gte, lte, isNull, desc, sql } from "drizzle-orm";
 import {
   futureData,
   factorNames,
@@ -45,6 +45,9 @@ import {
   files,
   File,
   NewFile,
+  trash,
+  Trash,
+  NewTrash,
 } from "@/lib/db/schema";
 import dotenv from "dotenv";
 import { SQL } from "drizzle-orm";
@@ -266,13 +269,22 @@ export async function deleteFutureMetricName(id: number) {
 
 // 文档操作（支持公共和私有文档）
 export async function getDocumentById(id: number, isPublic?: boolean) {
-  // 如果没有指定 isPublic，先尝试公共文档，再尝试私有文档
+  // 如果没有指定 isPublic，并行查询两个表以提高性能
   if (isPublic === undefined) {
-    const publicDoc = await db.select().from(documentsPublic).where(eq(documentsPublic.id, id)).limit(1);
+    const [publicDoc, privateDoc] = await Promise.all([
+      db.select()
+        .from(documentsPublic)
+        .where(and(eq(documentsPublic.id, id), isNull(documentsPublic.deletedAt)))
+        .limit(1),
+      db.select()
+        .from(documentsPrivate)
+        .where(and(eq(documentsPrivate.id, id), isNull(documentsPrivate.deletedAt)))
+        .limit(1)
+    ]);
+    
     if (publicDoc.length > 0) {
       return { data: publicDoc, isPublic: true };
     }
-    const privateDoc = await db.select().from(documentsPrivate).where(eq(documentsPrivate.id, id)).limit(1);
     if (privateDoc.length > 0) {
       return { data: privateDoc, isPublic: false };
     }
@@ -280,10 +292,16 @@ export async function getDocumentById(id: number, isPublic?: boolean) {
   }
   
   if (isPublic) {
-    const result = await db.select().from(documentsPublic).where(eq(documentsPublic.id, id)).limit(1);
+    const result = await db.select()
+      .from(documentsPublic)
+      .where(and(eq(documentsPublic.id, id), isNull(documentsPublic.deletedAt)))
+      .limit(1);
     return { data: result, isPublic: true };
   } else {
-    const result = await db.select().from(documentsPrivate).where(eq(documentsPrivate.id, id)).limit(1);
+    const result = await db.select()
+      .from(documentsPrivate)
+      .where(and(eq(documentsPrivate.id, id), isNull(documentsPrivate.deletedAt)))
+      .limit(1);
     return { data: result, isPublic: false };
   }
 }
@@ -327,21 +345,72 @@ export async function updateDocument(id: number, data: Partial<NewDocumentPublic
   }
 }
 
-export async function deleteDocument(id: number, isPublic?: boolean) {
-  // 如果没有指定 isPublic，先查找文档类型
-  if (isPublic === undefined) {
-    const docResult = await getDocumentById(id);
-    if (docResult.data.length === 0) {
-      throw new Error('Document not found');
+/**
+ * 软删除文档（移动到回收站）
+ * @param id 文档ID
+ * @param deletedBy 删除者用户ID
+ * @param nodeId 节点ID（可选）
+ * @param nodeType 节点类型（可选）
+ * @param originalPath 原始路径（可选）
+ * @param originalParentId 原始父节点ID（可选）
+ * @param isPublic 文档类型（可选，如果不提供会自动检测）
+ */
+export async function deleteDocument(
+  id: number, 
+  deletedBy: number,
+  nodeId?: number,
+  nodeType?: 'public' | 'private',
+  originalPath?: string,
+  originalParentId?: number | null,
+  isPublic?: boolean
+) {
+  // // 如果没有指定 isPublic，先查找文档类型
+  // if (isPublic === undefined) {
+  //   const docResult = await getDocumentById(id);
+  //   if (docResult.data.length === 0) {
+  //     throw new Error('Document not found');
+  //   }
+  //   isPublic = docResult.isPublic!;
+  // }
+  
+  const now = new Date();
+  let documentTitle: string | null = null;
+  
+  // 获取文档标题
+  if (isPublic) {
+    const doc = await db.select().from(documentsPublic).where(eq(documentsPublic.id, id)).limit(1);
+    if (doc.length > 0) {
+      documentTitle = doc[0].title || null;
     }
-    isPublic = docResult.isPublic!;
+    // 软删除公共文档
+    await db.update(documentsPublic)
+      .set({ deletedAt: now })
+      .where(eq(documentsPublic.id, id));
+  } else {
+    const doc = await db.select().from(documentsPrivate).where(eq(documentsPrivate.id, id)).limit(1);
+    if (doc.length > 0) {
+      documentTitle = doc[0].title || null;
+    }
+    // 软删除私有文档
+    await db.update(documentsPrivate)
+      .set({ deletedAt: now })
+      .where(eq(documentsPrivate.id, id));
   }
   
-  if (isPublic) {
-    return await db.delete(documentsPublic).where(eq(documentsPublic.id, id)).returning();
-  } else {
-    return await db.delete(documentsPrivate).where(eq(documentsPrivate.id, id)).returning();
-  }
+  // 记录到回收站
+  await db.insert(trash).values({
+    documentId: id,
+    documentType: isPublic ? 'public' : 'private',
+    nodeId: nodeId || null,
+    nodeType: nodeType || null,
+    deletedBy,
+    deletedAt: now,
+    originalPath: originalPath || null,
+    originalParentId: originalParentId || null,
+    documentTitle: documentTitle || null,
+  });
+  
+  return { success: true };
 }
 
 // 节点操作
@@ -353,7 +422,7 @@ export async function getNodeById(id: number) {
     })
     .from(nodes)
     .leftJoin(documentsPublic, eq(nodes.documentId, documentsPublic.id))
-    .where(eq(nodes.id, id))
+    .where(and(eq(nodes.id, id), isNull(nodes.deletedAt), isNull(documentsPublic.deletedAt)))
     .limit(1);
   
   if (result.length === 0) return null;
@@ -403,7 +472,7 @@ export async function getRootNodes(userId?: number) {
   return await db
     .select()
     .from(nodes)
-    .where(isNull(nodes.parentId))
+    .where(and(isNull(nodes.parentId), isNull(nodes.deletedAt)))
     .orderBy(asc(nodes.sortOrder));
 }
 
@@ -417,7 +486,7 @@ export async function getChildrenNodes(parentId: number, userId?: number) {
   return await db
     .select()
     .from(nodes)
-    .where(eq(nodes.parentId, parentId))
+    .where(and(eq(nodes.parentId, parentId), isNull(nodes.deletedAt)))
     .orderBy(asc(nodes.sortOrder));
 }
 
@@ -433,52 +502,70 @@ export async function updateNode(id: number, data: Partial<NewNode>) {
   return await db.update(nodes).set({ ...data, updatedAt: new Date() }).where(eq(nodes.id, id)).returning();
 }
 
-export async function deleteNode(id: number) {
-  // 先检查节点是否存在
-  const node = await db.select().from(nodes).where(eq(nodes.id, id)).limit(1);
-  
-  if (node.length === 0) {
-    return [];
-  }
-  
-  // 递归获取所有子节点（包括子节点的子节点）
-  const getAllDescendantIds = async (parentId: number): Promise<number[]> => {
-    const children = await db
-      .select({ id: nodes.id })
+/**
+ * 软删除节点（移动到回收站）
+ * 优化版本：使用路径匹配批量删除子节点，只更新 nodes 表的 deletedAt
+ * @param id 节点ID
+ * @param deletedBy 删除者用户ID
+ */
+export async function deleteNode(id: number, deletedBy: number) {
+  return await db.transaction(async (tx) => {
+    // 先检查节点是否存在且未删除
+    const node = await tx.select()
       .from(nodes)
-      .where(eq(nodes.parentId, parentId));
+      .where(and(eq(nodes.id, id), isNull(nodes.deletedAt)))
+      .limit(1);
     
-    let allIds: number[] = [];
-    for (const child of children) {
-      allIds.push(child.id);
-      // 递归获取子节点的子节点
-      const grandChildren = await getAllDescendantIds(child.id);
-      allIds = allIds.concat(grandChildren);
+    if (node.length === 0) {
+      return [];
     }
-    return allIds;
-  };
-  
-  // 获取所有需要删除的节点 ID（包括当前节点和所有子节点）
-  const descendantIds = await getAllDescendantIds(id);
-  const allNodeIds = [id, ...descendantIds];
-  
-  // 获取所有需要删除的节点的 documentId
-  const nodesToDelete = await db
-    .select({ documentId: nodes.documentId })
-    .from(nodes)
-    .where(inArray(nodes.id, allNodeIds));
-  
-  // 删除所有关联的公共文档（nodes 表关联 documentsPublic）
-  const documentIds = nodesToDelete
-    .map(n => n.documentId)
-    .filter((id): id is number => id !== null);
-  
-  if (documentIds.length > 0) {
-    await db.delete(documentsPublic).where(inArray(documentsPublic.id, documentIds));
-  }
-  
-  // 删除节点（级联删除会自动处理子节点，但我们已经显式删除了文档）
-  return await db.delete(nodes).where(eq(nodes.id, id)).returning();
+    
+    const now = new Date();
+    const nodePath = node[0].path || '';
+    
+    // 使用路径匹配批量软删除所有子节点（优化性能）
+    // 先删除所有子节点（路径以 nodePath + '/' 开头的节点）
+    if (nodePath) {
+      await tx.update(nodes)
+        .set({ deletedAt: now })
+        .where(and(
+          sql`${nodes.path} LIKE ${nodePath + '/%'}`,
+          isNull(nodes.deletedAt)
+        ));
+    }
+    
+    // 软删除当前节点
+    await tx.update(nodes)
+      .set({ deletedAt: now })
+      .where(eq(nodes.id, id));
+    
+    // 记录到回收站（只记录当前节点，子节点会在恢复时自动恢复）
+    const { trash } = await import('./schema');
+    const { documentsPublic } = await import('./schema');
+    
+    // 获取文档标题
+    const [doc] = await tx.select()
+      .from(documentsPublic)
+      .where(eq(documentsPublic.id, node[0].documentId))
+      .limit(1);
+    
+    const documentTitle = doc?.title || null;
+    
+    // 记录到回收站
+    await tx.insert(trash).values({
+      documentId: node[0].documentId,
+      documentType: 'public',
+      nodeId: id,
+      nodeType: 'public',
+      deletedBy: deletedBy,
+      deletedAt: now,
+      originalPath: nodePath || null,
+      originalParentId: node[0].parentId,
+      documentTitle: documentTitle,
+    });
+    
+    return [node[0]];
+  });
 }
 
 /**
@@ -488,7 +575,7 @@ export async function deleteNode(id: number) {
  * @param userId 用户ID，如果提供则只返回属于该用户的节点
  */
 export async function getNodeTree(parentId: number | null = null, userId?: number): Promise<any[]> {
-  // 一次性查询所有节点和文档（避免递归查询）
+  // 一次性查询所有节点和文档（避免递归查询），过滤已删除的
   const allItems = await db
     .select({
       node: nodes,
@@ -496,6 +583,7 @@ export async function getNodeTree(parentId: number | null = null, userId?: numbe
     })
     .from(nodes)
     .leftJoin(documentsPublic, eq(nodes.documentId, documentsPublic.id))
+    .where(and(isNull(nodes.deletedAt), isNull(documentsPublic.deletedAt)))
     .orderBy(asc(nodes.sortOrder));
   
   // 在内存中构建树结构
@@ -551,7 +639,7 @@ export async function getNodeTree(parentId: number | null = null, userId?: numbe
  * @param userId 用户ID，如果提供则只返回属于该用户的节点
  */
 export async function getNodeTreeStructure(parentId: number | null = null, userId?: number): Promise<any[]> {
-  // 一次性查询所有节点（避免递归查询）
+  // 一次性查询所有节点（避免递归查询），过滤已删除的
   const allNodes = await db
     .select({
       id: nodes.id,
@@ -562,6 +650,7 @@ export async function getNodeTreeStructure(parentId: number | null = null, userI
       sortOrder: nodes.sortOrder,
     })
     .from(nodes)
+    .where(isNull(nodes.deletedAt))
     .orderBy(asc(nodes.sortOrder));
   
   // 在内存中构建树结构
@@ -988,6 +1077,164 @@ export async function revokeDocumentPermission(
       )
     )
     .returning();
+}
+
+// ========== 回收站相关操作 ==========
+
+/**
+ * 获取用户的回收站列表
+ * @param userId 用户ID
+ * @param documentType 文档类型（'public' | 'private' | undefined 表示全部）
+ */
+export async function getTrashItems(userId: number, documentType?: 'public' | 'private') {
+  const conditions = [eq(trash.deletedBy, userId)];
+  
+  if (documentType) {
+    conditions.push(eq(trash.documentType, documentType));
+  }
+  
+  const items = await db
+    .select({
+      trash: trash,
+      deletedByUser: users,
+    })
+    .from(trash)
+    .leftJoin(users, eq(trash.deletedBy, users.id))
+    .where(and(...conditions))
+    .orderBy(desc(trash.deletedAt));
+  
+  // 为每个项目查询子文档数量和标题（使用路径匹配查询所有已删除的子节点）
+  const itemsWithChildren = await Promise.all(
+    items.map(async (item) => {
+      let childCount = 0;
+      let childTitles: string[] = [];
+      
+      // 使用路径匹配查询所有子节点（更准确且性能更好）
+      if (item.trash.nodeId && item.trash.originalPath) {
+        if (item.trash.documentType === 'public') {
+          // 查询所有路径以 originalPath + '/' 开头的已删除节点（直接使用节点表的 title 字段）
+          const childNodes = await db
+            .select({
+              id: nodes.id,
+              title: nodes.title,
+            })
+            .from(nodes)
+            .where(and(
+              sql`${nodes.path} LIKE ${item.trash.originalPath + '/%'}`,
+              sql`${nodes.deletedAt} IS NOT NULL`
+            ));
+          
+          childCount = childNodes.length;
+          childTitles = childNodes.map(node => node.title || '未命名文档');
+        } else if (item.trash.documentType === 'private') {
+          // 查询所有路径以 originalPath + '/' 开头的已删除节点（直接使用节点表的 name 字段）
+          // 需要过滤 ownerId，确保只查询属于当前用户的节点
+          const childNodes = await db
+            .select({
+              id: nodesUser.id,
+              name: nodesUser.name,
+            })
+            .from(nodesUser)
+            .where(and(
+              sql`${nodesUser.path} LIKE ${item.trash.originalPath + '/%'}`,
+              sql`${nodesUser.deletedAt} IS NOT NULL`,
+              eq(nodesUser.ownerId, userId) // 只查询属于当前用户的节点
+            ));
+          
+          childCount = childNodes.length;
+          childTitles = childNodes.map(node => node.name || '未命名文档');
+        }
+      }
+      
+      return {
+        ...item,
+        childCount,
+        childTitles,
+      };
+    })
+  );
+  
+  return itemsWithChildren;
+}
+
+/**
+ * 恢复文档（从回收站）
+ * 优化版本：使用路径匹配批量恢复所有子节点
+ * @param trashId 回收站记录ID
+ * @param userId 用户ID（用于权限验证）
+ */
+export async function restoreDocument(trashId: number, userId: number) {
+  return await db.transaction(async (tx) => {
+    // 1. 获取回收站记录
+    const trashRecord = await tx.select()
+      .from(trash)
+      .where(and(eq(trash.id, trashId), eq(trash.deletedBy, userId)))
+      .limit(1);
+    
+    if (trashRecord.length === 0) {
+      throw new Error('回收站记录不存在或无权恢复');
+    }
+    
+    const record = trashRecord[0];
+    
+    // 2. 恢复文档（清除 deletedAt）
+    if (record.documentType === 'public') {
+      await tx.update(documentsPublic)
+        .set({ deletedAt: null })
+        .where(eq(documentsPublic.id, record.documentId));
+      
+      // 恢复节点及其所有子节点（使用路径匹配批量恢复）
+      if (record.nodeId && record.originalPath) {
+        // 先恢复所有子节点（路径以 originalPath + '/' 开头的节点）
+        await tx.update(nodes)
+          .set({ deletedAt: null })
+          .where(and(
+            sql`${nodes.path} LIKE ${record.originalPath + '/%'}`,
+            sql`${nodes.deletedAt} IS NOT NULL`
+          ));
+        
+        // 恢复当前节点
+        await tx.update(nodes)
+          .set({ deletedAt: null, parentId: record.originalParentId })
+          .where(eq(nodes.id, record.nodeId));
+      } else if (record.nodeId) {
+        // 如果没有路径，只恢复当前节点
+        await tx.update(nodes)
+          .set({ deletedAt: null, parentId: record.originalParentId })
+          .where(eq(nodes.id, record.nodeId));
+      }
+    } else {
+      await tx.update(documentsPrivate)
+        .set({ deletedAt: null })
+        .where(eq(documentsPrivate.id, record.documentId));
+      
+      // 恢复节点及其所有子节点（使用路径匹配批量恢复）
+      if (record.nodeId && record.originalPath) {
+        // 先恢复所有子节点（路径以 originalPath + '/' 开头的节点）
+        await tx.update(nodesUser)
+          .set({ deletedAt: null })
+          .where(and(
+            sql`${nodesUser.path} LIKE ${record.originalPath + '/%'}`,
+            sql`${nodesUser.deletedAt} IS NOT NULL`
+          ));
+        
+        // 恢复当前节点
+        await tx.update(nodesUser)
+          .set({ deletedAt: null, parentId: record.originalParentId })
+          .where(eq(nodesUser.id, record.nodeId));
+      } else if (record.nodeId) {
+        // 如果没有路径，只恢复当前节点
+        await tx.update(nodesUser)
+          .set({ deletedAt: null, parentId: record.originalParentId })
+          .where(eq(nodesUser.id, record.nodeId));
+      }
+    }
+    
+    // 3. 删除回收站记录
+    await tx.delete(trash).where(eq(trash.id, trashId));
+    
+    return { success: true };
+  });
 }
 
 export async function getDocumentPermissions(documentId: number) {

@@ -65,10 +65,16 @@ export async function GET(request: NextRequest) {
       const rootNodes = await getRootNodes(userId);
       return NextResponse.json({ success: true, data: rootNodes });
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error fetching nodes:', error);
+    console.error('Error stack:', error?.stack);
+    console.error('Error message:', error?.message);
     return NextResponse.json(
-      { success: false, error: 'Failed to fetch nodes' },
+      { 
+        success: false, 
+        error: error?.message || 'Failed to fetch nodes',
+        details: process.env.NODE_ENV === 'development' ? error?.stack : undefined
+      },
       { status: 500 }
     );
   }
@@ -479,8 +485,9 @@ export async function DELETE(request: NextRequest) {
       );
     }
     
-    // 删除节点（级联删除会自动处理子节点和关联的文档）
-    await deleteNode(parseInt(id));
+    // 软删除节点（移动到回收站）
+    const userId = session.user.id as number;
+    await deleteNode(parseInt(id), userId);
     
     return NextResponse.json({ success: true });
   } catch (error) {

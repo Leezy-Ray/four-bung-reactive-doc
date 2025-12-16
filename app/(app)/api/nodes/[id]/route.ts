@@ -253,8 +253,9 @@ export async function DELETE(
       );
     }
     
-    // 删除节点（级联删除会自动处理子节点和关联的文档）
-    await deleteNode(nodeId);
+    // 软删除节点（移动到回收站）
+    const userId = session.user.id as number;
+    await deleteNode(nodeId, userId);
     
     return NextResponse.json({ success: true });
   } catch (error) {

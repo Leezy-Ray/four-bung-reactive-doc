@@ -30,6 +30,7 @@ function ChartDataComponent({
   onHeightUpdate,
   onConfigUpdate,
   onDelete,
+  chartDomNode,
 }: ChartDataProps) {
   // UI 状态
   const [showConfigDialog, setShowConfigDialog] = useState(false);
@@ -237,6 +238,15 @@ function ChartDataComponent({
             onMouseDown={handleResizeMouseDown}
             handleChartEvents={handleChartEvents}
             onDelete={onDelete}
+            chartConfig={{
+              metricId: parseInt(config.selectedMetricId, 10),
+              startYear: config.localStartYear,
+              endYear: config.localEndYear,
+              yAxisMin: config.localYAxisMin ? parseFloat(config.localYAxisMin) : undefined,
+              yAxisMax: config.localYAxisMax ? parseFloat(config.localYAxisMax) : undefined,
+              height: height,
+            }}
+            chartDomNode={chartDomNode}
           />
       )}
       </div>

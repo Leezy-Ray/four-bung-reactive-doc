@@ -6,6 +6,7 @@ import { signOut } from 'next-auth/react';
 import type { Session } from 'next-auth';
 import type { DocumentPermission } from '@/types/editor';
 import { DocumentSearchDialog } from './DocumentSearchDialog';
+import { TrashDialog } from './TrashDialog';
 interface EditorHeaderProps {
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
@@ -15,6 +16,7 @@ interface EditorHeaderProps {
   onToggleAutoSave: (enabled: boolean) => void;
   session: Session | null;
   onSelectDocument?: (documentId: number, isPublic: boolean, nodeId?: number) => void;
+  onReloadTree?: (documentType: 'public' | 'private') => void;
 }
 
 /**
@@ -27,8 +29,10 @@ export function EditorHeader({
   documentPermission,
   session,
   onSelectDocument,
+  onReloadTree,
 }: EditorHeaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
 
   const handleSelectDocument = (documentId: number, isPublic: boolean, nodeId?: number) => {
     if (onSelectDocument) {
@@ -200,6 +204,29 @@ export function EditorHeader({
             </svg>
             <span>搜索</span>
           </button>
+          {/* 回收站按钮 */}
+          <button
+            onClick={() => setTrashOpen(true)}
+            className="flex items-center space-x-2 px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-md text-sm font-medium transition-colors"
+            title="回收站"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 6h18" />
+              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+            </svg>
+            <span>回收站</span>
+          </button>
         {/* 自动保存开关
         <div className="flex items-center space-x-2">
           <label className="flex items-center cursor-pointer">
@@ -252,6 +279,17 @@ export function EditorHeader({
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onSelectDocument={handleSelectDocument}
+      />
+      {/* 回收站对话框 */}
+      <TrashDialog
+        open={trashOpen}
+        onClose={() => setTrashOpen(false)}
+        onRestore={(documentType) => {
+          // 根据文档类型刷新对应的目录树
+          if (onReloadTree) {
+            onReloadTree(documentType);
+          }
+        }}
       />
     </>
   );

@@ -277,6 +277,7 @@ export class ChartBlot extends BlockEmbed {
       yAxisMin: value.yAxisMin,
       yAxisMax: value.yAxisMax,
       height: chartHeight,
+      chartDomNode: domNode, // 传递 DOM 节点用于拖拽功能
       onHeightUpdate: (newHeight: string) => {
         // 更新 DOM 属性
         domNode.setAttribute('data-chart-height', newHeight);
