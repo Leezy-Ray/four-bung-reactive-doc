@@ -795,7 +795,12 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
     useImperativeHandle(ref, () => {
       const baseHandle = quillEditorRef.current;
       return {
-        ...baseHandle,
+        // 确保即使 baseHandle 为 null，也提供所有必需的方法
+        getContent: baseHandle?.getContent || (() => ({ ops: [] })),
+        setContent: baseHandle?.setContent || (() => {}),
+        getHTML: baseHandle?.getHTML || (() => ''),
+        getQuill: baseHandle?.getQuill || (() => null),
+        ...(baseHandle || {}),
         // 保存当前内容并断开 WebSocket 连接
         saveAndDisconnect: async () => {
           const timestamp = new Date().toISOString();

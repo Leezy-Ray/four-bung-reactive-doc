@@ -216,6 +216,62 @@ export default function EditorLayout({
     [selectedItem, setTocItems, setUserItems, tocItems, documentPermission]
   );
 
+  // 高亮图表（根据 metricId）- 使用 CSS 动画，直接通过 DOM 查找
+  const highlightChartByMetricId = useCallback((metricId: number) => {
+    // 直接通过 DOM 查找图表元素，不依赖 Quill 实例
+    const findAndHighlightChart = (retries = 0, maxRetries = 50) => {
+      // 在整个文档中查找图表元素（不依赖 Quill 实例）
+      const chartElements = document.querySelectorAll(
+        `[data-chart-metric-id="${metricId}"]`
+      );
+      
+      if (chartElements.length === 0) {
+        if (retries < maxRetries) {
+          setTimeout(() => findAndHighlightChart(retries + 1, maxRetries), 200);
+        } else {
+          console.warn(`未找到 metricId 为 ${metricId} 的图表`);
+        }
+        return;
+      }
+      
+      // 定位到第一个匹配的图表
+      const targetChart = chartElements[0] as HTMLElement;
+      
+      // 平滑滚动到图表位置
+      targetChart.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+        inline: 'nearest',
+      });
+      
+      // 等待滚动完成后添加高亮类
+      setTimeout(() => {
+        // 保存原始样式
+        const originalStyle = targetChart.getAttribute('style') || '';
+        
+        // 添加高亮 CSS 类
+        targetChart.classList.add('highlight-chart');
+        
+        // 同时添加内联样式作为备选（确保样式生效）
+        targetChart.setAttribute('style', `${originalStyle}; border: 2px solid rgba(59, 130, 246, 0.5) !important; border-radius: 8px !important; background-color: rgba(59, 130, 246, 0.1) !important; box-shadow: 0 0 20px rgba(59, 130, 246, 0.3) !important;`);
+        
+        // 2 秒后移除高亮类并恢复原始样式
+        setTimeout(() => {
+          targetChart.classList.remove('highlight-chart');
+          // 恢复原始样式
+          if (originalStyle) {
+            targetChart.setAttribute('style', originalStyle);
+          } else {
+            targetChart.removeAttribute('style');
+          }
+        }, 2000);
+      }, 300);
+    };
+    
+    // 开始查找并高亮
+    findAndHighlightChart();
+  }, []);
+
   // 处理拖拽开始
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -340,15 +396,27 @@ export default function EditorLayout({
                 console.error('Error reloading tree:', error);
               }
             }}
-            onSelectDocument={async (documentId, isPublic) => {
+            onSelectDocument={async (documentId, isPublic, metricId) => {
               // 防止重复加载：如果当前选中的文档就是目标文档，直接返回
               if (selectedItem && selectedItem.documentId === documentId) {
                 // 检查是否是公共文档
                 if (isPublic && selectedItem.isPublic === true) {
+                  // 即使文档相同，如果有 metricId，也需要定位图表
+                  if (metricId) {
+                    setTimeout(() => {
+                      highlightChartByMetricId(metricId);
+                    }, 500);
+                  }
                   return;
                 }
                 // 检查是否是私有文档
                 if (!isPublic && selectedItem.isPublic !== true) {
+                  // 即使文档相同，如果有 metricId，也需要定位图表
+                  if (metricId) {
+                    setTimeout(() => {
+                      highlightChartByMetricId(metricId);
+                    }, 500);
+                  }
                   return;
                 }
               }
@@ -380,6 +448,12 @@ export default function EditorLayout({
               if (foundItem) {
                 // 如果找到了，使用 handleItemClick 来加载（它会处理保存和断开连接）
                 await handleItemClick(foundItem);
+                // 如果有 metricId，在文档加载后定位并高亮图表
+                if (metricId) {
+                  setTimeout(() => {
+                    highlightChartByMetricId(metricId);
+                  }, 1000); // 等待文档加载完成
+                }
               } else {
                 // 如果没找到，创建一个临时的 TocItem 来加载文档
                 // 对于公共文档，需要通过 documentId 查找 nodeId
@@ -406,6 +480,12 @@ export default function EditorLayout({
                 };
                 // 使用 handleItemClick 来加载（它会处理保存和断开连接）
                 await handleItemClick(tempItem);
+                // 如果有 metricId，在文档加载后定位并高亮图表
+                if (metricId) {
+                  setTimeout(() => {
+                    highlightChartByMetricId(metricId);
+                  }, 1000); // 等待文档加载完成
+                }
               }
             }}
           />

@@ -321,6 +321,127 @@ export async function createDocument(data: NewDocumentPublic | NewDocumentPrivat
   }
 }
 
+/**
+ * 从 Delta JSON 中提取图表信息并更新 resources 表的 title 字段
+ */
+async function syncChartTitlesFromContent(documentId: number, content: any, isPublic: boolean) {
+  if (!content || !content.ops) return;
+  
+  // 提取所有图表配置
+  const chartConfigs: Array<{ metricId: number | string; config: any }> = [];
+  
+  for (const op of content.ops) {
+    if (op.insert && typeof op.insert === 'object' && op.insert.chart) {
+      const chartConfig = op.insert.chart;
+      if (chartConfig.metricId) {
+        chartConfigs.push({
+          metricId: chartConfig.metricId,
+          config: chartConfig,
+        });
+      }
+    }
+    // 也检查 multiColumn 中的图表
+    if (op.insert && typeof op.insert === 'object' && op.insert.multiColumn) {
+      const multiColumn = op.insert.multiColumn;
+      if (multiColumn.items && Array.isArray(multiColumn.items)) {
+        for (const item of multiColumn.items) {
+          if (item.type === 'chart' && item.value && item.value.metricId) {
+            chartConfigs.push({
+              metricId: item.value.metricId,
+              config: item.value,
+            });
+          }
+        }
+      }
+    }
+  }
+  
+  // 为每个图表创建或更新资源记录
+  for (const { metricId, config } of chartConfigs) {
+    try {
+      // 查询 metric_name
+      const metricIdNum = typeof metricId === 'string' ? parseInt(metricId) : metricId;
+      if (isNaN(metricIdNum)) continue;
+      
+      // 使用原始 SQL 查询 future_metric_mapping 表
+      // drizzle 的 execute 返回数组格式
+      const metricResult = await db.execute<{ metric_name: string }>(sql`
+        SELECT metric_name 
+        FROM future_metric_mapping 
+        WHERE id = ${metricIdNum}
+        LIMIT 1
+      `);
+      
+      // drizzle execute 返回的是数组
+      const metricName = Array.isArray(metricResult) && metricResult.length > 0 
+        ? metricResult[0].metric_name 
+        : null;
+      if (!metricName) continue;
+      
+      // 查找或创建资源记录
+      // 首先尝试查找现有的资源（通过 chart_config 匹配）
+      const existingResources = await db
+        .select()
+        .from(resources)
+        .where(
+          and(
+            eq(resources.type, 'chart'),
+            sql`${resources.chartConfig}->>'metricId' = ${String(metricIdNum)}`
+          )
+        )
+        .limit(1);
+      
+      if (existingResources.length > 0) {
+        // 更新现有资源的 title
+        await updateResource(existingResources[0].id, { 
+          title: metricName,
+          chartConfig: config,
+        });
+        
+        // 确保文档资源关联存在
+        const docResources = isPublic
+          ? await db.select().from(documentResourcesPublic).where(
+              and(
+                eq(documentResourcesPublic.documentId, documentId),
+                eq(documentResourcesPublic.resourceId, existingResources[0].id)
+              )
+            )
+          : await db.select().from(documentResourcesPrivate).where(
+              and(
+                eq(documentResourcesPrivate.documentId, documentId),
+                eq(documentResourcesPrivate.resourceId, existingResources[0].id)
+              )
+            );
+        
+        if (docResources.length === 0) {
+          await createDocumentResource({
+            documentId,
+            resourceId: existingResources[0].id,
+            positionInDelta: null,
+          }, isPublic);
+        }
+      } else {
+        // 创建新资源
+        const newResource = await createResource({
+          type: 'chart',
+          chartConfig: config,
+          title: metricName,
+        });
+        
+        // 创建文档资源关联
+        await createDocumentResource({
+          documentId,
+          resourceId: newResource[0].id,
+          positionInDelta: null,
+        }, isPublic);
+      }
+    } catch (error) {
+      console.error(`Error syncing chart title for metricId ${metricId}:`, error);
+      // 继续处理其他图表，不中断整个流程
+    }
+  }
+}
+
 export async function updateDocument(id: number, data: Partial<NewDocumentPublic | NewDocumentPrivate>, isPublic?: boolean) {
   // 如果没有指定 isPublic，先查找文档类型
   if (isPublic === undefined) {
@@ -336,6 +457,9 @@ export async function updateDocument(id: number, data: Partial<NewDocumentPublic
   if (updateData.content) {
     const { extractTextFromDelta } = require('@/types/content');
     updateData.searchText = extractTextFromDelta(updateData.content as any);
+    
+    // 同步图表标题
+    await syncChartTitlesFromContent(id, updateData.content, isPublic);
   }
   
   if (isPublic) {

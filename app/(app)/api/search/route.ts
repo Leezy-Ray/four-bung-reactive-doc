@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/app/(auth)/auth';
 import { db } from '@/lib/db/queries';
-import { documentsPublic, documentsPrivate, documentPermissions, nodesUser } from '@/lib/db/schema';
+import { documentsPublic, documentsPrivate, documentPermissions, nodesUser, resources, documentResourcesPublic, documentResourcesPrivate } from '@/lib/db/schema';
 import { eq, and, or, sql } from 'drizzle-orm';
 
 /**
@@ -46,6 +46,7 @@ export async function GET(request: NextRequest) {
     // 1. 搜索公共文档（有查看或编辑权限的）
         // 计算相关性分数的表达式（需要在 ORDER BY 中重复使用）
         // 使用 LIKE 匹配（对中文更有效）
+        // 注意：这里使用子查询来检查是否存在匹配的图表标题
         const publicRelevanceExpr = sql<number>`(
           CASE 
             WHEN COALESCE(${documentsPublic.title}, '') ILIKE ${likePattern}
@@ -56,9 +57,21 @@ export async function GET(request: NextRequest) {
             WHEN COALESCE(${documentsPublic.searchText}, '') ILIKE ${likePattern}
             THEN 1.0
             ELSE 0.0
+          END +
+          CASE 
+            WHEN EXISTS (
+              SELECT 1 
+              FROM "document_resources_public" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPublic.id}
+                AND r."type" = 'chart'
+                AND COALESCE(r."title", '') ILIKE ${likePattern}
+            )
+            THEN 1.5
+            ELSE 0.0
           END
         )`;
-    
+
     const publicDocs = await db
       .select({
         id: documentsPublic.id,
@@ -70,6 +83,15 @@ export async function GET(request: NextRequest) {
         permission: documentPermissions.permission,
         // 计算相关性分数（标题匹配权重更高）
         relevance: publicRelevanceExpr,
+        // 获取匹配的图表 metricId 列表（用于跳转定位）
+        matchedChartMetricIds: sql<number[] | null>`(
+          SELECT COALESCE(ARRAY_AGG(CAST(r."chart_config"->>'metricId' AS INTEGER)), NULL)
+          FROM "document_resources_public" drp
+          INNER JOIN "resources" r ON r."id" = drp."resource_id"
+          WHERE drp."document_id" = ${documentsPublic.id}
+            AND r."type" = 'chart'
+            AND COALESCE(r."title", '') ILIKE ${likePattern}
+        )`,
       })
       .from(documentsPublic)
       .innerJoin(
@@ -88,9 +110,27 @@ export async function GET(request: NextRequest) {
             sql`COALESCE(${documentsPublic.title}, '') ILIKE ${likePattern}`,
             // 内容匹配（使用 LIKE 支持中文）
             sql`COALESCE(${documentsPublic.searchText}, '') ILIKE ${likePattern}`,
+            // 图表标题匹配
+            sql`EXISTS (
+              SELECT 1 
+              FROM "document_resources_public" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPublic.id}
+                AND r."type" = 'chart'
+                AND COALESCE(r."title", '') ILIKE ${likePattern}
+            )`,
             // 全文搜索（作为补充，对英文更有效）
             sql`to_tsvector('simple', COALESCE(${documentsPublic.title}, '')) @@ ${tsQuery}`,
-            sql`to_tsvector('simple', COALESCE(${documentsPublic.searchText}, '')) @@ ${tsQuery}`
+            sql`to_tsvector('simple', COALESCE(${documentsPublic.searchText}, '')) @@ ${tsQuery}`,
+            // 图表标题全文搜索
+            sql`EXISTS (
+              SELECT 1 
+              FROM "document_resources_public" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPublic.id}
+                AND r."type" = 'chart'
+                AND to_tsvector('simple', COALESCE(r."title", '')) @@ ${tsQuery}
+            )`
           )
         )
       )
@@ -111,6 +151,18 @@ export async function GET(request: NextRequest) {
             WHEN COALESCE(${documentsPrivate.searchText}, '') ILIKE ${likePattern}
             THEN 1.0
             ELSE 0.0
+          END +
+          CASE 
+            WHEN EXISTS (
+              SELECT 1 
+              FROM "document_resources_private" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPrivate.id}
+                AND r."type" = 'chart'
+                AND COALESCE(r."title", '') ILIKE ${likePattern}
+            )
+            THEN 1.5
+            ELSE 0.0
           END
         )`;
     
@@ -125,6 +177,15 @@ export async function GET(request: NextRequest) {
         permission: sql<string>`'edit'`,
         // 计算相关性分数（标题匹配权重更高）
         relevance: privateRelevanceExpr,
+        // 获取匹配的图表 metricId 列表（用于跳转定位）
+        matchedChartMetricIds: sql<number[] | null>`(
+          SELECT COALESCE(ARRAY_AGG(CAST(r."chart_config"->>'metricId' AS INTEGER)), NULL)
+          FROM "document_resources_private" drp
+          INNER JOIN "resources" r ON r."id" = drp."resource_id"
+          WHERE drp."document_id" = ${documentsPrivate.id}
+            AND r."type" = 'chart'
+            AND COALESCE(r."title", '') ILIKE ${likePattern}
+        )`,
       })
       .from(documentsPrivate)
       .innerJoin(nodesUser, eq(nodesUser.documentId, documentsPrivate.id))
@@ -136,9 +197,27 @@ export async function GET(request: NextRequest) {
             sql`COALESCE(${documentsPrivate.title}, '') ILIKE ${likePattern}`,
             // 内容匹配（使用 LIKE 支持中文）
             sql`COALESCE(${documentsPrivate.searchText}, '') ILIKE ${likePattern}`,
+            // 图表标题匹配
+            sql`EXISTS (
+              SELECT 1 
+              FROM "document_resources_private" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPrivate.id}
+                AND r."type" = 'chart'
+                AND COALESCE(r."title", '') ILIKE ${likePattern}
+            )`,
             // 全文搜索（作为补充，对英文更有效）
             sql`to_tsvector('simple', COALESCE(${documentsPrivate.title}, '')) @@ ${tsQuery}`,
-            sql`to_tsvector('simple', COALESCE(${documentsPrivate.searchText}, '')) @@ ${tsQuery}`
+            sql`to_tsvector('simple', COALESCE(${documentsPrivate.searchText}, '')) @@ ${tsQuery}`,
+            // 图表标题全文搜索
+            sql`EXISTS (
+              SELECT 1 
+              FROM "document_resources_private" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPrivate.id}
+                AND r."type" = 'chart'
+                AND to_tsvector('simple', COALESCE(r."title", '')) @@ ${tsQuery}
+            )`
           )
         )
       )
@@ -183,8 +262,24 @@ export async function GET(request: NextRequest) {
           or(
             sql`COALESCE(${documentsPublic.title}, '') ILIKE ${likePattern}`,
             sql`COALESCE(${documentsPublic.searchText}, '') ILIKE ${likePattern}`,
+            sql`EXISTS (
+              SELECT 1 
+              FROM "document_resources_public" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPublic.id}
+                AND r."type" = 'chart'
+                AND COALESCE(r."title", '') ILIKE ${likePattern}
+            )`,
             sql`to_tsvector('simple', COALESCE(${documentsPublic.title}, '')) @@ ${tsQuery}`,
-            sql`to_tsvector('simple', COALESCE(${documentsPublic.searchText}, '')) @@ ${tsQuery}`
+            sql`to_tsvector('simple', COALESCE(${documentsPublic.searchText}, '')) @@ ${tsQuery}`,
+            sql`EXISTS (
+              SELECT 1 
+              FROM "document_resources_public" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPublic.id}
+                AND r."type" = 'chart'
+                AND to_tsvector('simple', COALESCE(r."title", '')) @@ ${tsQuery}
+            )`
           )
         )
       );
@@ -199,8 +294,24 @@ export async function GET(request: NextRequest) {
           or(
             sql`COALESCE(${documentsPrivate.title}, '') ILIKE ${likePattern}`,
             sql`COALESCE(${documentsPrivate.searchText}, '') ILIKE ${likePattern}`,
+            sql`EXISTS (
+              SELECT 1 
+              FROM "document_resources_private" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPrivate.id}
+                AND r."type" = 'chart'
+                AND COALESCE(r."title", '') ILIKE ${likePattern}
+            )`,
             sql`to_tsvector('simple', COALESCE(${documentsPrivate.title}, '')) @@ ${tsQuery}`,
-            sql`to_tsvector('simple', COALESCE(${documentsPrivate.searchText}, '')) @@ ${tsQuery}`
+            sql`to_tsvector('simple', COALESCE(${documentsPrivate.searchText}, '')) @@ ${tsQuery}`,
+            sql`EXISTS (
+              SELECT 1 
+              FROM "document_resources_private" drp
+              INNER JOIN "resources" r ON r."id" = drp."resource_id"
+              WHERE drp."document_id" = ${documentsPrivate.id}
+                AND r."type" = 'chart'
+                AND to_tsvector('simple', COALESCE(r."title", '')) @@ ${tsQuery}
+            )`
           )
         )
       );

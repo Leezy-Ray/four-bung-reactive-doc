@@ -7,6 +7,7 @@ import type { Session } from 'next-auth';
 import type { DocumentPermission } from '@/types/editor';
 import { DocumentSearchDialog } from './DocumentSearchDialog';
 import { TrashDialog } from './TrashDialog';
+import type { RichTextEditorHandle } from '@/components/RichTextEditor';
 interface EditorHeaderProps {
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
@@ -17,6 +18,7 @@ interface EditorHeaderProps {
   session: Session | null;
   onSelectDocument?: (documentId: number, isPublic: boolean, nodeId?: number) => void;
   onReloadTree?: (documentType: 'public' | 'private') => void;
+  editorRef?: React.RefObject<RichTextEditorHandle | null>;
 }
 
 /**
@@ -33,6 +35,7 @@ export function EditorHeader({
 }: EditorHeaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [copySuccess, setCopySuccess] = useState(false);
 
   const handleSelectDocument = (documentId: number, isPublic: boolean, nodeId?: number) => {
     if (onSelectDocument) {
@@ -84,6 +87,41 @@ export function EditorHeader({
       const event = new KeyboardEvent('keydown', eventOptions);
       targetElement.dispatchEvent(event);
     } catch (error) {
+      // 静默处理错误
+    }
+  };
+
+  // 处理复制页面内容
+  const handleCopyContent = async () => {
+    try {
+      // 通过全局 Quill 实例获取内容（最可靠的方法）
+      const { getGlobalQuillInstance } = await import('@/lib/quill/utils/quill-instance');
+      const quillInstance = getGlobalQuillInstance();
+      
+      if (!quillInstance || typeof quillInstance.getContents !== 'function') {
+        return;
+      }
+
+      const delta = quillInstance.getContents();
+      if (!delta || !delta.ops || delta.ops.length === 0) {
+        return;
+      }
+
+      // 转换为 ContentDelta 格式
+      const content = {
+        ops: delta.ops.map((op: any) => ({
+          insert: op.insert,
+          attributes: op.attributes,
+        })),
+      };
+
+      const deltaJson = JSON.stringify(content, null, 2);
+
+      // 使用现代 Clipboard API
+      await navigator.clipboard.writeText(deltaJson);
+      setCopySuccess(true);
+      setTimeout(() => setCopySuccess(false), 2000);
+    } catch {
       // 静默处理错误
     }
   };
@@ -203,6 +241,40 @@ export function EditorHeader({
               <path d="m21 21-4.35-4.35" />
             </svg>
             <span>搜索</span>
+          </button>
+          {/* 复制按钮 */}
+          <button
+            onClick={handleCopyContent}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+              copySuccess
+                ? 'bg-green-500 hover:bg-green-600 text-white'
+                : 'bg-indigo-500 hover:bg-indigo-600 text-white'
+            }`}
+            title="复制页面内容 (JSON Delta)"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              {copySuccess ? (
+                <>
+                  <path d="M20 6L9 17l-5-5" />
+                </>
+              ) : (
+                <>
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </>
+              )}
+            </svg>
+            <span>{copySuccess ? '已复制' : '复制'}</span>
           </button>
           {/* 回收站按钮 */}
           <button

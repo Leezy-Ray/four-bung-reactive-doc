@@ -294,3 +294,39 @@ body {
   background-color: #f0f0f0;
   border-color: #333;
 }
+
+/* 图表高亮动画 */
+@keyframes chartHighlight {
+  0% {
+    background-color: rgba(59, 130, 246, 0.1);
+    border-color: rgba(59, 130, 246, 0.5);
+    box-shadow: 0 0 20px rgba(59, 130, 246, 0.3);
+  }
+  50% {
+    background-color: rgba(59, 130, 246, 0.15);
+    border-color: rgba(59, 130, 246, 0.7);
+    box-shadow: 0 0 30px rgba(59, 130, 246, 0.4);
+  }
+  100% {
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+}
+
+/* 图表高亮样式 - 支持多种选择器，使用高优先级 */
+.ql-editor .ql-chart.highlight-chart,
+.ql-editor .ql-chart-wrapper.highlight-chart,
+.ql-editor [data-chart-metric-id].highlight-chart,
+.ql-chart.highlight-chart,
+.ql-chart-wrapper.highlight-chart,
+[data-chart-metric-id].highlight-chart {
+  border: 2px solid rgba(59, 130, 246, 0.5) !important;
+  border-radius: 8px !important;
+  animation: chartHighlight 2s ease-in-out forwards !important;
+  transition: all 0.3s ease !important;
+  scroll-margin-top: 20px !important;
+  scroll-margin-bottom: 20px !important;
+  background-color: rgba(59, 130, 246, 0.1) !important;
+  box-shadow: 0 0 20px rgba(59, 130, 246, 0.3) !important;
+}

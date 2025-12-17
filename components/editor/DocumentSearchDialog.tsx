@@ -13,12 +13,13 @@ interface SearchResult {
   isPublic: boolean;
   permission: string;
   relevance: number;
+  matchedChartMetricIds?: number[] | null; // 匹配的图表 metricId 列表
 }
 
 interface DocumentSearchDialogProps {
   open: boolean;
   onClose: () => void;
-  onSelectDocument: (documentId: number, isPublic: boolean) => void;
+  onSelectDocument: (documentId: number, isPublic: boolean, metricId?: number) => void;
 }
 
 export function DocumentSearchDialog({
@@ -78,8 +79,11 @@ export function DocumentSearchDialog({
 
   // 处理文档选择
   const handleSelectDocument = async (result: SearchResult) => {
-    // 传递 documentId 和 isPublic
-    onSelectDocument(result.id, result.isPublic);
+    // 如果有匹配的图表，传递第一个 metricId（用于定位）
+    const metricId = result.matchedChartMetricIds && result.matchedChartMetricIds.length > 0
+      ? result.matchedChartMetricIds[0]
+      : undefined;
+    onSelectDocument(result.id, result.isPublic, metricId);
     onClose();
     setQuery('');
     setResults([]);
@@ -284,6 +288,13 @@ export function DocumentSearchDialog({
                         {snippet && (
                           <div className="text-sm text-gray-600 mb-2 line-clamp-2">
                             {highlightKeywords(snippet, query)}
+                          </div>
+                        )}
+                        
+                        {/* 匹配的图表信息 */}
+                        {result.matchedChartMetricIds && result.matchedChartMetricIds.length > 0 && (
+                          <div className="text-xs text-blue-600 mb-2">
+                            📊 匹配到 {result.matchedChartMetricIds.length} 个图表
                           </div>
                         )}
                         

@@ -190,6 +190,7 @@ export const resources = pgTable('resources', {
   
   // 图表相关字段
   chartConfig: jsonb('chart_config'), // 图表配置：{ metricId, startYear, endYear, yAxisMin, yAxisMax }
+  title: varchar('title', { length: 200 }), // 图表标题（metricId 对应的标题）
   
   // 通用字段
   fileName: varchar('file_name', { length: 255 }), // 原始文件名
