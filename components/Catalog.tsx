@@ -9,7 +9,7 @@ export interface TocItem {
   element?: HTMLElement; // 对应的 DOM 元素
 }
 
-interface TableOfContentsProps {
+interface CatalogProps {
   /** Quill 编辑器实例 */
   quillInstance: any;
   /** 是否展开 */
@@ -22,11 +22,11 @@ interface TableOfContentsProps {
  * 标题目录组件
  * 根据编辑器中的标题（H1-H6）自动生成目录导航
  */
-export default function TableOfContents({ 
+export default function Catalog({ 
   quillInstance, 
   isExpanded: externalIsExpanded,
   onToggleExpand: externalOnToggleExpand
-}: TableOfContentsProps) {
+}: CatalogProps) {
   const [tocItems, setTocItems] = useState<TocItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const observerRef = useRef<MutationObserver | null>(null);

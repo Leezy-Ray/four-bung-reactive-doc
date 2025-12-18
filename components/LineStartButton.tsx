@@ -31,6 +31,10 @@ interface LineStartButtonProps {
    */
   onShowFileUploadDialog?: () => void;
   /**
+   * 显示表格对话框回调
+   */
+  onShowTableDialog?: () => void;
+  /**
    * 自定义选项列表（可选，默认使用内置选项）
    */
   options?: TooltipOption[];
@@ -48,6 +52,7 @@ export default function LineStartButton({
   onShowChartDialog,
   onShowMultiColumnDialog,
   onShowFileUploadDialog,
+  onShowTableDialog,
   options = defaultTooltipOptions,
 }: LineStartButtonProps) {
   const buttonRef = useRef<HTMLDivElement>(null);
@@ -201,6 +206,8 @@ export default function LineStartButton({
         const event = new CustomEvent('quill-show-file-upload-dialog');
         quillInstance.root.dispatchEvent(event);
       }
+    } else if (option.format === 'table') {
+      onShowTableDialog?.();
     } else if (option.format === 'header') {
       quillInstance.format('header', option.value, 'user');
       quillInstance.setSelection(insertIndex, 0);

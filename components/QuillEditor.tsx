@@ -17,13 +17,15 @@ import {ChartBlot}  from '@/lib/quill/formats/chart';
 import { MultiColumnBlot } from '@/lib/quill/formats/multi-column';
 import { FileBlot } from '@/lib/quill/formats/file';
 import { ImageBlot } from '@/lib/quill/formats/image';
+import { TableBlot } from '@/lib/quill/formats/table';
 import { registerQuillInstance, clearGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
 import SlashCommandTooltip from '@/components/SlashCommandTooltip';
 import LineStartButton from '@/components/LineStartButton';
 import ChartConfigDialog from '@/components/ChartConfigDialog';
 import MultiColumnConfigDialog from '@/components/MultiColumnConfigDialog';
 import FileUploadDialog from '@/components/FileUploadDialog';
-import TableOfContents from '@/components/TableOfContents';
+import TableConfigDialog from '@/components/TableConfigDialog';
+import Catalog from '@/components/Catalog';
 
 // 条件导入：只在客户端导入 Quill 相关模块
 let Quill: any = null;
@@ -66,6 +68,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
     const [showChartDialog, setShowChartDialog] = useState(false);
     const [showMultiColumnDialog, setShowMultiColumnDialog] = useState(false);
     const [showFileUploadDialog, setShowFileUploadDialog] = useState(false);
+    const [showTableDialog, setShowTableDialog] = useState(false);
     const [isTocExpanded, setIsTocExpanded] = useState(false);
     const [multiColumnEditConfig, setMultiColumnEditConfig] = useState<{
       columns: number;
@@ -138,6 +141,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
             MultiColumnBlot.register();
             FileBlot.register();
             ImageBlot.register(); // 注册自定义 ImageBlot（覆盖默认的 image Blot）
+            TableBlot.register();
             blotsRegistered = true;
           }
           
@@ -902,6 +906,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
               onShowChartDialog={() => setShowChartDialog(true)}
               onShowMultiColumnDialog={() => setShowMultiColumnDialog(true)}
               onShowFileUploadDialog={() => setShowFileUploadDialog(true)}
+              onShowTableDialog={() => setShowTableDialog(true)}
             />
 
             {/* 行首 '+' 按钮 */}
@@ -910,6 +915,7 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
               onShowChartDialog={() => setShowChartDialog(true)}
               onShowMultiColumnDialog={() => setShowMultiColumnDialog(true)}
               onShowFileUploadDialog={() => setShowFileUploadDialog(true)}
+              onShowTableDialog={() => setShowTableDialog(true)}
             />
 
             {/* 图表配置对话框 */}
@@ -1160,13 +1166,41 @@ const QuillEditor = forwardRef<QuillEditorHandle, QuillEditorProps>(
               }}
               centerMode={true}
             />
+
+            {/* 表格配置对话框 */}
+            <TableConfigDialog
+              open={showTableDialog}
+              onClose={() => setShowTableDialog(false)}
+              onInsert={(config) => {
+                const quill = quillRef.current;
+                if (!quill) return;
+                
+                const selection = quill.getSelection(true);
+                const index = selection ? selection.index : quill.getLength();
+                
+                // 插入表格（不包含 formulaColumns，将在表格渲染后配置）
+                quill.insertEmbed(index, 'table', {
+                  ...config,
+                  formulaColumns: undefined,
+                }, 'user');
+                
+                // 移动光标到插入位置之后
+                setTimeout(() => {
+                  quill.setSelection(index + 1, 0, 'user');
+                }, 0);
+                
+                setShowTableDialog(false);
+              }}
+              quillInstance={quillRef.current}
+              centerMode={true}
+            />
           </>
         )}
         </div>
 
         {/* 标题目录 */}
         {quillReady && quillRef.current && (
-          <TableOfContents 
+          <Catalog 
             quillInstance={quillRef.current} 
             isExpanded={isTocExpanded}
             onToggleExpand={() => setIsTocExpanded(!isTocExpanded)}

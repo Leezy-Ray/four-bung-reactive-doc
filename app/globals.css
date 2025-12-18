@@ -1,4 +1,8 @@
 @import "tailwindcss";
+
+/* 导入 Ant Design 样式 */
+/* @import "antd/dist/reset.css"; */
+
 /* 导入 Quill 样式，确保我们的自定义样式在其后加载以覆盖默认样式 */
 @import "quill/dist/quill.snow.css";
 

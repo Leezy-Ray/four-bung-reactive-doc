@@ -39,6 +39,10 @@ interface SlashCommandTooltipProps {
    */
   onShowFileUploadDialog?: () => void;
   /**
+   * 显示表格对话框回调
+   */
+  onShowTableDialog?: () => void;
+  /**
    * 自定义选项列表（可选，默认使用内置选项）
    */
   options?: TooltipOption[];
@@ -57,6 +61,7 @@ export const defaultTooltipOptions: TooltipOption[] = [
   { id: 'chart', label: '图表', format: 'chart', value: true },
   { id: 'multi-column', label: '多列布局', format: 'multi-column', value: true },
   { id: 'file', label: '文件', format: 'file', value: true },
+  { id: 'table', label: '表格', format: 'table', value: true },
 ];
 
 /**
@@ -70,6 +75,7 @@ export default function SlashCommandTooltip({
   onShowChartDialog,
   onShowMultiColumnDialog,
   onShowFileUploadDialog,
+  onShowTableDialog,
   options = defaultTooltipOptions,
 }: SlashCommandTooltipProps) {
   const tooltipRef = useRef<HTMLDivElement>(null);
@@ -159,6 +165,9 @@ export default function SlashCommandTooltip({
         const event = new CustomEvent('quill-show-file-upload-dialog');
         quillInstance.root.dispatchEvent(event);
       }
+    } else if (option.format === 'table') {
+      // 对于表格，打开配置对话框
+      onShowTableDialog?.();
     } else if (option.format === 'header') {
       // 对于标题格式，需要应用到当前行/块
       quillInstance.format('header', option.value, 'user');
