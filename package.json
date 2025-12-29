@@ -80,5 +80,21 @@
     "tailwindcss": "^4",
     "tsx": "^4.7.1",
     "typescript": "^5"
+  },
+  "browserslist": {
+    "production": [
+      "Chrome >= 60",
+      "Firefox >= 60",
+      "Safari >= 12",
+      "Edge >= 79",
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
   }
 }
