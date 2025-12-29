@@ -570,15 +570,19 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         }
 
         // 设置用户信息到 awareness
-        if (session?.user) {
+        if (session?.user && provider && provider.awareness) {
           const userId = session.user.id || 0;
           const userName = session.user.name || session.user.email || 'Anonymous';
           const userColor = generateUserColor(userId);
           
-          provider.awareness.setLocalStateField("user", {
-            name: userName,
-            color: userColor,
-          });
+          try {
+            provider.awareness.setLocalStateField("user", {
+              name: userName,
+              color: userColor,
+            });
+          } catch (e) {
+            console.warn('[WEBSOCKET] 设置用户信息失败:', e);
+          }
         }
 
         // 监听 awareness 变化，检测其他用户（用于调试和监控）
@@ -597,7 +601,13 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         };
 
         // 监听 awareness 变化
-        provider.awareness.on('change', handleAwarenessChange);
+        if (provider && provider.awareness) {
+          try {
+            provider.awareness.on('change', handleAwarenessChange);
+          } catch (e) {
+            console.warn('[WEBSOCKET] 监听 awareness 变化失败:', e);
+          }
+        }
 
         // 设置初始状态
         setYText(ytext);
@@ -654,11 +664,12 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         if (providerRef.current && onSave && quillEditorRef.current && !readonly) {
           try {
             const provider = providerRef.current;
-            if (provider.awareness) {
-              const states = provider.awareness.getStates();
-              const otherUsers = Array.from(states.entries()).filter(
-                ([clientId]) => clientId !== provider.awareness.clientID
-              );
+            if (provider && provider.awareness) {
+              try {
+                const states = provider.awareness.getStates();
+                const otherUsers = Array.from(states.entries()).filter(
+                  ([clientId]) => clientId !== provider.awareness?.clientID
+                );
               
               // 如果是最后一个用户，保存内容
               if (otherUsers.length === 0 && !hasSavedOnDisconnectRef.current) {
@@ -677,6 +688,9 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
                 } catch (error) {
                   console.error('获取内容失败（组件卸载时）:', error);
                 }
+              }
+              } catch (e) {
+                console.warn('检查其他用户失败（组件卸载时）:', e);
               }
             }
           } catch (e) {
