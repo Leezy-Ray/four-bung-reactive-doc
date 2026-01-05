@@ -280,22 +280,13 @@ export class TableBlot extends BlockEmbed {
       height: finalHeight,
       tableDomNode: domNode,
       onHeightUpdate: (newHeight: string) => {
-        // 更新 DOM 属性
+        // 只更新 DOM 属性，不调用 quill.update()
+        // 原因：quill.update('user') 会触发 text-change 事件，导致编辑器组件执行保存等操作
+        // 这可能导致 Blot 被重新创建，React 组件被重新挂载，从而触发重复请求和数据丢失
+        // 高度信息已经保存在 DOM 属性中，下次加载时会从 DOM 属性读取（在 value() 方法中）
         domNode.setAttribute('data-table-height', newHeight);
         domNode.style.height = newHeight;
         domNode.style.minHeight = newHeight;
-        
-        // 不通过 Quill 的 format API 更新 value，避免触发重新渲染
-        // 高度信息已经保存在 DOM 属性中，下次加载时会从 DOM 属性读取（在 value() 方法中）
-        // 这样可以在拖拽结束时保存高度，而不会导致组件重新渲染
-        
-        // 通知 Quill 内容已更改（但不触发重新渲染）
-        // 使用 setTimeout 延迟，避免在拖拽过程中频繁触发
-        setTimeout(() => {
-          if (quill && typeof (quill as any).update === 'function') {
-            (quill as any).update('user');
-          }
-        }, 100);
       },
       onConfigUpdate: (config) => {
         if (!quill) return;

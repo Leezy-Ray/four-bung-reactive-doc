@@ -45,7 +45,7 @@ export function useChartData({ metricId, startYear, endYear }: UseChartDataParam
       // 关键配置：允许后台重新验证，但不在前台显示加载状态
       revalidateOnFocus: false,        // 切换标签页时不触发重新验证（避免用户看到加载状态）
       revalidateOnReconnect: false,    // 网络重连时不触发重新验证
-      revalidateIfStale: true,          // ✅ 允许后台重新验证（当数据过期时）
+      revalidateIfStale: false,          // ✅ 允许后台重新验证（当数据过期时）
       revalidateOnMount: true,          // ✅ 组件挂载时重新验证（确保切换文档时验证数据）
       dedupingInterval: 2000,            // 2秒内相同请求只发一次（去重，避免频繁请求）
       // 注意：SWR 会先返回缓存数据，然后在后台验证

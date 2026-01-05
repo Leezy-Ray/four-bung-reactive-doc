@@ -35,9 +35,10 @@ export default function EditorLayout({
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState>(null);
   const editorRefFromProvider = useRef<RichTextEditorHandle | null>(null);
   const [autoSaveEnabled, setAutoSaveEnabled] = useState(false);
+  const [loadError, setLoadError] = useState<{ message: string; status?: number } | null>(null);
 
   // 加载编辑器数据
-  const { tocItems, setTocItems, userItems, setUserItems } = useEditorData(session?.user?.id);
+  const { tocItems, setTocItems, userItems, setUserItems, error: dataError, loading: dataLoading } = useEditorData(session?.user?.id);
 
   // 文档权限管理
   const documentPermission = useDocumentPermission(selectedItem?.documentId);
@@ -114,8 +115,16 @@ export default function EditorLayout({
       // 等待一小段时间，确保旧的连接完全断开
       await new Promise(resolve => setTimeout(resolve, 150));
 
+      // 清除之前的加载错误
+      setLoadError(null);
+
       // 加载新文档内容（这会触发新的 WebSocket 连接）
-      await loadItemContent(item);
+      const result = await loadItemContent(item);
+      
+      // 处理加载错误
+      if (!result.success && result.error) {
+        setLoadError({ message: result.error, status: result.status });
+      }
     },
     [selectedItem, saveCurrentContent, loadItemContent]
   );
@@ -493,7 +502,75 @@ export default function EditorLayout({
           {/* Editor Content - takes remaining space */}
           <main className="flex-1 overflow-auto p-4">
             <div className="h-full bg-white rounded-lg shadow p-4">
-              {selectedItem ? (
+              {/* 显示数据加载错误 */}
+              {dataError && dataError.status === 403 && (
+                <div className="h-full flex items-center justify-center">
+                  <div className="text-center max-w-md">
+                    <p className="text-6xl mb-6">🔒</p>
+                    <p className="text-2xl font-semibold text-gray-800 mb-3">无权限访问</p>
+                    <p className="text-gray-500 mb-4">{dataError.message}</p>
+                    <p className="text-sm text-gray-400">请联系管理员获取访问权限</p>
+                  </div>
+                </div>
+              )}
+              {dataError && dataError.status === 401 && (
+                <div className="h-full flex items-center justify-center">
+                  <div className="text-center max-w-md">
+                    <p className="text-6xl mb-6">🔑</p>
+                    <p className="text-2xl font-semibold text-gray-800 mb-3">请先登录</p>
+                    <p className="text-gray-500 mb-4">您需要登录才能访问此内容</p>
+                    <a 
+                      href="/login" 
+                      className="inline-block px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                    >
+                      去登录
+                    </a>
+                  </div>
+                </div>
+              )}
+              {dataError && dataError.status !== 403 && dataError.status !== 401 && (
+                <div className="h-full flex items-center justify-center">
+                  <div className="text-center max-w-md">
+                    <p className="text-6xl mb-6">⚠️</p>
+                    <p className="text-2xl font-semibold text-gray-800 mb-3">加载失败</p>
+                    <p className="text-gray-500 mb-4">{dataError.message}</p>
+                    <button 
+                      onClick={() => window.location.reload()}
+                      className="inline-block px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                    >
+                      重新加载
+                    </button>
+                  </div>
+                </div>
+              )}
+              {/* 显示文档加载权限错误（点击单个文档时的 403） */}
+              {!dataError && loadError && loadError.status === 403 && (
+                <div className="h-full flex items-center justify-center">
+                  <div className="text-center max-w-md">
+                    <p className="text-6xl mb-6">🔒</p>
+                    <p className="text-2xl font-semibold text-gray-800 mb-3">无权限访问</p>
+                    <p className="text-gray-500 mb-4">{loadError.message}</p>
+                    <p className="text-sm text-gray-400">请联系管理员获取访问权限</p>
+                  </div>
+                </div>
+              )}
+              {!dataError && loadError && loadError.status === 401 && (
+                <div className="h-full flex items-center justify-center">
+                  <div className="text-center max-w-md">
+                    <p className="text-6xl mb-6">🔑</p>
+                    <p className="text-2xl font-semibold text-gray-800 mb-3">请先登录</p>
+                    <p className="text-gray-500 mb-4">{loadError.message}</p>
+                    <a 
+                      href="/login" 
+                      className="inline-block px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                    >
+                      去登录
+                    </a>
+                  </div>
+                </div>
+              )}
+              {/* 正常内容显示 */}
+              {!dataError && !loadError && selectedItem ? (
                 // 检查权限：只有对于有 documentId 的文档才进行权限检查
                 selectedItem.documentId && documentPermission === 'none' ? (
                   // 有 documentId 但无权限，显示无权限提示
@@ -538,11 +615,20 @@ export default function EditorLayout({
                     </EditorProvider>
                   </>
                 )
-              ) : (
+              ) : !dataError && !loadError && (
                 <div className="h-full flex items-center justify-center text-gray-500">
                   <div className="text-center">
-                    <p className="text-lg mb-2">📄</p>
-                    <p>请选择一个文档进行编辑</p>
+                    {dataLoading ? (
+                      <>
+                        <p className="text-lg mb-2">⏳</p>
+                        <p>加载中...</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-lg mb-2">📄</p>
+                        <p>请选择一个文档进行编辑</p>
+                      </>
+                    )}
                   </div>
                 </div>
               )}

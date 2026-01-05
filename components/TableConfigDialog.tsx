@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { DatePicker } from 'antd';
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
@@ -19,6 +20,11 @@ interface TableConfigDialogProps {
   position?: { x: number; y: number };
   quillInstance?: any;
   centerMode?: boolean;
+  // 编辑模式相关 props
+  editMode?: boolean;
+  initialMetricIds?: number[];
+  initialStartDate?: string;
+  initialEndDate?: string;
 }
 
 type DateRangePreset = 'week' | 'month' | 'custom';
@@ -30,6 +36,10 @@ export default function TableConfigDialog({
   position,
   quillInstance,
   centerMode = false,
+  editMode = false,
+  initialMetricIds = [],
+  initialStartDate = '',
+  initialEndDate = '',
 }: TableConfigDialogProps) {
   const [metrics, setMetrics] = useState<Array<{ id: number; metric_name: string }>>([]);
   const [config, setConfig] = useState({
@@ -41,7 +51,11 @@ export default function TableConfigDialog({
   });
   const dialogRef = useRef<HTMLDivElement>(null);
   const [dialogPosition, setDialogPosition] = useState({ x: 0, y: 0 });
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
 
+  // 稳定 initialMetricIds 引用（使用 JSON 字符串比较）
+  const initialMetricIdsStr = JSON.stringify(initialMetricIds);
+  
   // 加载指标列表
   useEffect(() => {
     if (open) {
@@ -52,6 +66,20 @@ export default function TableConfigDialog({
           setMetrics(data);
         })
         .catch(err => console.error('Failed to fetch metrics:', err));
+      
+      // 编辑模式：初始化已有配置
+      if (editMode && initialMetricIds.length > 0) {
+        const startDateDayjs = initialStartDate ? dayjs(initialStartDate) : null;
+        const endDateDayjs = initialEndDate ? dayjs(initialEndDate) : null;
+        
+        setConfig({
+          metricIds: initialMetricIds.map(id => id.toString()),
+          dateRangePreset: 'custom', // 编辑模式默认使用自定义日期
+          startDate: initialStartDate,
+          endDate: initialEndDate,
+          dateRange: startDateDayjs && endDateDayjs ? [startDateDayjs, endDateDayjs] : null,
+        });
+      }
     } else {
       // 关闭时重置状态
       setConfig({
@@ -62,7 +90,8 @@ export default function TableConfigDialog({
         dateRange: null,
       });
     }
-  }, [open]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editMode, initialMetricIdsStr, initialStartDate, initialEndDate]);
 
   // 计算对话框位置
   useEffect(() => {
@@ -127,31 +156,49 @@ export default function TableConfigDialog({
     if (!open) return;
 
     const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
+      const target = event.target as HTMLElement;
       
       // 检查点击是否在Dialog内部
       if (dialogRef.current && dialogRef.current.contains(target)) {
         return;
       }
 
-      // 先检查弹出层是否已渲染且可见
-      // Ant Design的弹出层使用 'ant-picker-dropdown' 类名
-      // 当弹出层隐藏时，会有 'ant-picker-dropdown-hidden' 类名或 display: none
-      const pickerDropdown = document.querySelector('.ant-picker-dropdown');
-      if (pickerDropdown) {
-        // 检查弹出层是否可见
-        const style = window.getComputedStyle(pickerDropdown);
-        const hasHiddenClass = pickerDropdown.classList.contains('ant-picker-dropdown-hidden');
+      // 检查是否点击了 SearchableMetricSelect 的下拉菜单选项
+      if (target.closest?.('[data-metric-option]')) {
+        return;
+      }
+
+      // 如果日期选择器正在打开，不关闭 Dialog
+      if (datePickerOpen) {
+        return;
+      }
+
+      // 检查是否点击了 Ant Design 的日期选择器相关元素
+      if (target.closest?.('.ant-picker') || 
+          target.closest?.('.ant-picker-dropdown') ||
+          target.closest?.('.ant-picker-panel') ||
+          target.closest?.('.ant-picker-cell') ||
+          target.closest?.('.ant-picker-header') ||
+          target.closest?.('.ant-picker-body') ||
+          target.closest?.('.ant-picker-content') ||
+          target.closest?.('.ant-picker-footer') ||
+          target.closest?.('.ant-picker-input') ||
+          target.closest?.('.ant-picker-range') ||
+          target.closest?.('.ant-picker-active-bar') ||
+          target.closest?.('.ant-picker-suffix') ||
+          target.closest?.('.ant-picker-clear')) {
+        return;
+      }
+
+      // 检查所有 Ant Design 的下拉弹出层是否可见
+      const allDropdowns = document.querySelectorAll('.ant-picker-dropdown');
+      for (const dropdown of allDropdowns) {
+        const style = window.getComputedStyle(dropdown);
+        const hasHiddenClass = dropdown.classList.contains('ant-picker-dropdown-hidden');
         const isDisplayNone = style.display === 'none';
         const isVisibilityHidden = style.visibility === 'hidden';
         
-        // 如果弹出层已渲染且可见，则点击外部不关闭Dialog
         if (!hasHiddenClass && !isDisplayNone && !isVisibilityHidden) {
-          // 再检查点击是否在弹出层内
-          if (pickerDropdown.contains(target)) {
-            return; // 在弹出层内，不关闭Dialog
-          }
-          // 弹出层已打开但点击在弹出层外部，也不关闭Dialog（让用户先关闭弹出层）
           return;
         }
       }
@@ -160,14 +207,16 @@ export default function TableConfigDialog({
       onClose();
     };
 
-    
-    document.addEventListener('mousedown', handleClickOutside);
-  
+    // 使用 setTimeout 延迟添加监听器，确保当前点击事件处理完毕
+    const timeoutId = window.setTimeout(() => {
+      document.addEventListener('mousedown', handleClickOutside);
+    }, 100);
 
     return () => {
+      window.clearTimeout(timeoutId);
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [open, onClose]);
+  }, [open, onClose, datePickerOpen]);
 
   // ESC 键关闭
   useEffect(() => {
@@ -207,7 +256,8 @@ export default function TableConfigDialog({
 
   if (!open) return null;
 
-  return (
+  // 使用 Portal 将 Dialog 渲染到 document.body，避免事件传递到 Quill
+  const dialogContent = (
     <div
       ref={dialogRef}
       style={{
@@ -227,7 +277,7 @@ export default function TableConfigDialog({
       }}
     >
       <h3 style={{ margin: '0 0 16px 0', fontSize: '18px', fontWeight: 600 }}>
-        插入表格
+        {editMode ? '配置表格' : '插入表格'}
       </h3>
       
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -242,6 +292,7 @@ export default function TableConfigDialog({
             onChange={(metricIds) => setConfig(prev => ({ ...prev, metricIds: Array.isArray(metricIds) ? metricIds : [metricIds] }))}
             placeholder="搜索指标..."
             multiple={true}
+            onStopPropagation={true}
           />
           {config.metricIds.length > 0 && (
             <div style={{ marginTop: '8px', fontSize: '12px', color: '#6b7280' }}>
@@ -326,6 +377,9 @@ export default function TableConfigDialog({
                     }));
                   }
                 }}
+                onOpenChange={(isOpen) => {
+                  setDatePickerOpen(isOpen);
+                }}
                 style={{ width: '100%' }}
                 format="YYYY-MM-DD"
               />
@@ -363,10 +417,16 @@ export default function TableConfigDialog({
             color: 'white',
           }}
         >
-          插入
+          {editMode ? '保存' : '插入'}
         </button>
       </div>
     </div>
   );
+
+  // 使用 Portal 渲染到 document.body，完全脱离 Quill 的 DOM 树
+  if (typeof window !== 'undefined') {
+    return createPortal(dialogContent, document.body);
+  }
+  return dialogContent;
 }
 

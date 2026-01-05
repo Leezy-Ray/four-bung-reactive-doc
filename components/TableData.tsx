@@ -11,6 +11,8 @@ import {
 } from '@tanstack/react-table';
 import { evaluateFormula, parseFormula, validateFormula } from '@/lib/utils/formula-parser';
 import { getGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
+import { useTableData } from '@/hooks/useTableData';
+import TableConfigDialog from './TableConfigDialog';
 
 export interface TableDataProps {
   metricIds: number[];
@@ -54,17 +56,22 @@ export default function TableData({
   onDelete,
   tableDomNode,
 }: TableDataProps) {
-  const [data, setData] = useState<TableRow[]>([]);
-  const [metrics, setMetrics] = useState<MetricInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // 使用 SWR 获取表格数据（自动缓存和去重，避免重复请求）
+  const { data: rawData, metrics, loading, error } = useTableData({
+    metricIds,
+    startDate,
+    endDate,
+  });
+
   const [sorting, setSorting] = useState<SortingState>([]);
   const [localFormulaColumns, setLocalFormulaColumns] = useState<Array<{ name: string; formula: string }>>(formulaColumns || []);
   const [showFormulaDialog, setShowFormulaDialog] = useState(false);
+  const [showConfigMenu, setShowConfigMenu] = useState(false); // 配置菜单显示状态
   const [newFormula, setNewFormula] = useState('');
   const [isFormulaEditing, setIsFormulaEditing] = useState(false); // 是否在编辑公式模式
   const [metricHeaderHeight, setMetricHeaderHeight] = useState<number | null>(null); // 指标列表头高度
   const [metricColumnWidth, setMetricColumnWidth] = useState(70); // 指标列宽度百分比，初始为 70%
+  const [isHovered, setIsHovered] = useState(false); // 容器 hover 状态
   const formulaInputRef = useRef<HTMLInputElement>(null);
   const formulaNameInputRef = useRef<HTMLInputElement>(null); // 非受控组件，通过ref获取值
   const formulaColumnsRef = useRef(localFormulaColumns);
@@ -81,6 +88,71 @@ export default function TableData({
     }
     return formulaColumnsRef.current;
   }, [formulaColumnsStr, localFormulaColumns]);
+
+  // 计算公式列的数据（使用 useMemo 避免重复计算）
+  const data = useMemo(() => {
+    if (rawData.length === 0) return rawData;
+    
+    // 如果没有公式列，直接返回原始数据
+    if (stableFormulaColumns.length === 0) return rawData;
+
+    // 计算公式列的值
+    return rawData.map((row, rowIndex) => {
+      const newRow = { ...row };
+      
+      stableFormulaColumns.forEach(formulaCol => {
+        try {
+          // 解析公式，获取使用的指标索引
+          const { parsedFormula, metricIndices } = parseFormula(
+            formulaCol.formula,
+            metricIds.length,
+            rawData.length
+          );
+          
+          // 获取指标值（用于单独的指标引用，如 A, B, C）
+          const values = metricIndices.map(idx => {
+            const metric = metrics[idx];
+            if (!metric) return null;
+            const value = row[metric.columnKey];
+            return value !== null && value !== undefined ? parseFloat(String(value)) : null;
+          });
+          
+          // 准备所有行的数据（用于单元格引用，如 A1, B2）
+          const allRowsData = rawData.map(r => {
+            const rowData: Record<string, number | null> = {};
+            metrics.forEach((metric: MetricInfo) => {
+              const val = r[metric.columnKey];
+              rowData[metric.columnKey] = val !== null && val !== undefined ? parseFloat(String(val)) : null;
+            });
+            return rowData;
+          });
+          
+          // 当前行数据
+          const currentRowData: Record<string, number | null> = {};
+          metrics.forEach((metric: MetricInfo) => {
+            const val = row[metric.columnKey];
+            currentRowData[metric.columnKey] = val !== null && val !== undefined ? parseFloat(String(val)) : null;
+          });
+          
+          // 计算公式值
+          const calculatedValue = evaluateFormula(
+            parsedFormula, 
+            values,
+            currentRowData,
+            rowIndex,
+            allRowsData,
+            metrics
+          );
+          newRow[formulaCol.name] = calculatedValue;
+        } catch (err) {
+          console.error(`Error calculating formula ${formulaCol.name}:`, err);
+          newRow[formulaCol.name] = null;
+        }
+      });
+      
+      return newRow;
+    });
+  }, [rawData, stableFormulaColumns, metrics, metricIds.length]);
 
   // 当外部 formulaColumns 变化时更新本地状态
   useEffect(() => {
@@ -169,114 +241,6 @@ export default function TableData({
       document.removeEventListener('keyup', handleKeyDown, true);
     };
   }, [showFormulaDialog]);
-
-  // 获取表格数据
-  useEffect(() => {
-    if (metricIds.length === 0 || !startDate || !endDate) {
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    const fetchData = async () => {
-      try {
-        const params = new URLSearchParams({
-          metricIds: metricIds.join(','),
-          startDate,
-          endDate,
-        });
-
-        const response = await fetch(`/api/table-data?${params}`);
-        const result = await response.json();
-
-        if (!result.success) {
-          throw new Error(result.error || 'Failed to fetch table data');
-        }
-
-        const fetchedMetrics = result.metrics || [];
-        setMetrics(fetchedMetrics);
-        
-        // 处理原始数据
-        let tableData: TableRow[] = (result.data || []).map((row: any) => {
-          const newRow: TableRow = { date: row.date };
-          fetchedMetrics.forEach((metric: MetricInfo) => {
-            newRow[metric.columnKey] = row[metric.columnKey] ?? null;
-          });
-          return newRow;
-        });
-
-        // 如果有公式列，计算值
-        if (stableFormulaColumns.length > 0 && tableData.length > 0) {
-          tableData = tableData.map((row, rowIndex) => {
-            const newRow = { ...row };
-            
-            stableFormulaColumns.forEach(formulaCol => {
-              try {
-                // 解析公式，获取使用的指标索引
-                const { parsedFormula, metricIndices } = parseFormula(
-                  formulaCol.formula,
-                  metricIds.length,
-                  tableData.length
-                );
-                
-                // 获取指标值（用于单独的指标引用，如 A, B, C）
-                const values = metricIndices.map(idx => {
-                  const metric = fetchedMetrics[idx];
-                  if (!metric) return null;
-                  const value = row[metric.columnKey];
-                  return value !== null && value !== undefined ? parseFloat(String(value)) : null;
-                });
-                
-                // 准备所有行的数据（用于单元格引用，如 A1, B2）
-                const allRowsData = tableData.map(r => {
-                  const rowData: Record<string, number | null> = {};
-                  fetchedMetrics.forEach((metric: MetricInfo) => {
-                    const val = r[metric.columnKey];
-                    rowData[metric.columnKey] = val !== null && val !== undefined ? parseFloat(String(val)) : null;
-                  });
-                  return rowData;
-                });
-                
-                // 当前行数据
-                const currentRowData: Record<string, number | null> = {};
-                fetchedMetrics.forEach((metric: MetricInfo) => {
-                  const val = row[metric.columnKey];
-                  currentRowData[metric.columnKey] = val !== null && val !== undefined ? parseFloat(String(val)) : null;
-                });
-                
-                // 计算公式值
-                const calculatedValue = evaluateFormula(
-                  parsedFormula, 
-                  values,
-                  currentRowData,
-                  rowIndex,
-                  allRowsData,
-                  fetchedMetrics
-                );
-                newRow[formulaCol.name] = calculatedValue;
-              } catch (err) {
-                console.error(`Error calculating formula ${formulaCol.name}:`, err);
-                newRow[formulaCol.name] = null;
-              }
-            });
-            
-            return newRow;
-          });
-        }
-
-        setData(tableData);
-      } catch (err: any) {
-        console.error('Error fetching table data:', err);
-        setError(err.message || 'Failed to fetch table data');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchData();
-  }, [metricIds, startDate, endDate, stableFormulaColumns]);
 
   // 获取列字母（A, B, C, ...）
   const getColumnLetter = (index: number): string => {
@@ -508,25 +472,64 @@ export default function TableData({
   return (
     <div
       ref={containerRef}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       style={{
         width: '100%',
         height,
-        overflow: 'auto',
+        overflow: 'hidden',  // 改为 hidden，让内部表格区域处理滚动
         border: '1px solid #e5e7eb',
         borderRadius: '8px',
         backgroundColor: 'white',
         position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
       }}
     >
-      {/* 添加公式按钮 */}
+      {/* 右上角工具栏 - hover 时显示 */}
       <div
         style={{
           position: 'absolute',
           top: '8px',
           right: '8px',
           zIndex: 20,
+          display: 'flex',
+          gap: '8px',
+          opacity: isHovered || showFormulaDialog || showConfigMenu ? 1 : 0,
+          transition: 'opacity 0.2s ease',
+          pointerEvents: isHovered || showFormulaDialog || showConfigMenu ? 'auto' : 'none',
         }}
       >
+        {/* 配置按钮 */}
+        <button
+          onClick={() => setShowConfigMenu(true)}
+          style={{
+            padding: '6px 10px',
+            fontSize: '12px',
+            backgroundColor: '#6b7280',
+            color: 'white',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: 'pointer',
+            boxShadow: '0 2px 4px rgba(0, 0, 0, 0.1)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '4px',
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = '#4b5563';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = '#6b7280';
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          配置
+        </button>
+        {/* 添加计算列按钮 */}
         <button
           onClick={() => setShowFormulaDialog(true)}
           style={{
@@ -549,6 +552,28 @@ export default function TableData({
           + 添加计算列
         </button>
       </div>
+
+      {/* 配置对话框 */}
+      <TableConfigDialog
+        open={showConfigMenu}
+        onClose={() => setShowConfigMenu(false)}
+        onInsert={(newConfig) => {
+          // 更新表格配置
+          if (onConfigUpdate) {
+            onConfigUpdate({
+              metricIds: newConfig.metricIds,
+              startDate: newConfig.startDate,
+              endDate: newConfig.endDate,
+              formulaColumns: stableFormulaColumns,
+            });
+          }
+        }}
+        centerMode={true}
+        editMode={true}
+        initialMetricIds={metricIds}
+        initialStartDate={startDate}
+        initialEndDate={endDate}
+      />
 
       {/* 公式配置对话框 */}
       {showFormulaDialog && (
@@ -800,7 +825,8 @@ export default function TableData({
         paddingTop: localFormulaColumns.length > 0 ? '40px' : '0',
         display: 'flex',
         width: '100%',
-        height: `calc(${height} - ${localFormulaColumns.length > 0 ? '40px' : '0px'})`,
+        flex: 1,  // 使用 flex: 1 自动填满剩余空间
+        minHeight: 0,  // 允许 flex 子元素收缩
         position: 'relative',
         overflowY: 'auto',
         overflowX: 'hidden',
@@ -826,15 +852,34 @@ export default function TableData({
               const container = e.currentTarget.parentElement;
               if (!container) return;
               
+              // 获取两个表格区域的 DOM 元素
+              const metricSection = container.querySelector('[data-table-section="metric"]') as HTMLElement;
+              const formulaSection = container.querySelector('[data-table-section="formula"]') as HTMLElement;
+              if (!metricSection || !formulaSection) return;
+              
               const startX = e.clientX;
               const containerWidth = container.clientWidth;
               const startMetricWidth = metricColumnWidth;
               
+              // 用于 requestAnimationFrame 的变量
+              let pendingUpdate = false;
+              let latestMetricWidth = startMetricWidth;
+              
               const handleMouseMove = (e: MouseEvent) => {
                 const deltaX = e.clientX - startX;
                 const deltaPercent = (deltaX / containerWidth) * 100;
-                const newMetricWidth = Math.max(20, Math.min(80, startMetricWidth + deltaPercent));
-                setMetricColumnWidth(newMetricWidth);
+                latestMetricWidth = Math.max(20, Math.min(80, startMetricWidth + deltaPercent));
+                
+                // 使用 requestAnimationFrame 进行节流，直接操作 DOM 而不是更新状态
+                if (!pendingUpdate) {
+                  pendingUpdate = true;
+                  requestAnimationFrame(() => {
+                    // 直接更新 DOM 样式，避免触发 React 重新渲染
+                    metricSection.style.width = `${latestMetricWidth}%`;
+                    formulaSection.style.width = `${100 - latestMetricWidth}%`;
+                    pendingUpdate = false;
+                  });
+                }
               };
               
               const handleMouseUp = () => {
@@ -842,6 +887,9 @@ export default function TableData({
                 document.removeEventListener('mouseup', handleMouseUp);
                 document.body.style.cursor = '';
                 document.body.style.userSelect = '';
+                
+                // 只在拖拽结束时更新 React 状态
+                setMetricColumnWidth(latestMetricWidth);
               };
               
               document.addEventListener('mousemove', handleMouseMove);
@@ -850,12 +898,14 @@ export default function TableData({
               document.body.style.userSelect = 'none';
             }}
             style={{
-              width: '4px',
+              width: '8px',  // 增加宽度，更容易点击
               backgroundColor: 'transparent',
               cursor: 'col-resize',
               flexShrink: 0,
-              position: 'relative',
-              zIndex: 10,
+              position: 'sticky',  // 改为 sticky，确保始终可见
+              top: 0,
+              alignSelf: 'stretch',  // 填满整个高度
+              zIndex: 100,  // 增加 zIndex，确保在表格内容之上
               transition: 'background-color 0.2s',
             }}
             onMouseEnter={(e: React.MouseEvent<HTMLDivElement>) => {
@@ -889,32 +939,26 @@ export default function TableData({
               e.nativeEvent.stopImmediatePropagation();
             }
             
-            // 从 DOM 节点读取初始高度，而不是从 prop 读取（参考 chart.ts）
+            // 获取容器的当前实际高度（从 DOM 直接读取）
+            const containerRect = containerRef.current?.getBoundingClientRect();
             const startY = e.clientY;
-            const currentHeightStr = tableDomNode.getAttribute('data-table-height') || tableDomNode.style.height || height;
-            const startHeight = parseInt(currentHeightStr.replace('px', '') || '400');
+            const startHeight = containerRect?.height || parseInt(height.replace('px', '') || '400');
+            
+            // 拖拽过程中的临时高度（只更新内部容器，不触碰 Quill DOM）
+            let currentHeight = startHeight;
             
             const handleMouseMove = (e: MouseEvent) => {
               const deltaY = e.clientY - startY;
-              const newHeight = Math.max(200, Math.min(2000, startHeight + deltaY));
-              const newHeightStr = `${newHeight}px`;
+              currentHeight = Math.max(200, Math.min(2000, startHeight + deltaY));
+              const newHeightStr = `${currentHeight}px`;
               
-              // 更新 DOM - 参考 chart.ts 的实现方式
-              // 同时更新 tableDomNode 和主容器的高度
-              if (tableDomNode) {
-                tableDomNode.setAttribute('data-table-height', newHeightStr);
-                tableDomNode.style.height = newHeightStr;
-                tableDomNode.style.minHeight = newHeightStr;
-              }
-              
-              // 同时更新主容器的高度（参考 chart.ts 的实现）
+              // 【关键】只更新内部 React 容器的样式，不修改 tableDomNode
+              // 这样 Quill 的 MutationObserver 不会检测到变化，避免触发重新渲染
               if (containerRef.current) {
                 containerRef.current.style.height = newHeightStr;
                 containerRef.current.style.minHeight = newHeightStr;
+                containerRef.current.style.maxHeight = newHeightStr;
               }
-              
-              // 在拖拽过程中只更新 DOM，不调用 onHeightUpdate（避免频繁更新 TableBlot 的 value）
-              // onHeightUpdate 会在 handleMouseUp 中调用一次，确保最终高度被保存
             };
             
             const handleMouseUp = () => {
@@ -923,12 +967,20 @@ export default function TableData({
               document.body.style.cursor = '';
               document.body.style.userSelect = '';
               
-              // 确保最终高度被保存到 TableBlot 的 value 中（参考 chart.ts）
-              if (tableDomNode && onHeightUpdate) {
-                const finalHeight = tableDomNode.getAttribute('data-table-height') || tableDomNode.style.height;
-                if (finalHeight) {
-                  onHeightUpdate(finalHeight);
-                }
+              const finalHeightStr = `${currentHeight}px`;
+              
+              // 【关键】只在拖拽结束时更新 Quill DOM 节点
+              // 这样 Quill 只会检测到一次变化，而不是每次鼠标移动都检测
+              if (tableDomNode) {
+                tableDomNode.setAttribute('data-table-height', finalHeightStr);
+                tableDomNode.style.height = finalHeightStr;
+                tableDomNode.style.minHeight = finalHeightStr;
+                tableDomNode.style.maxHeight = finalHeightStr;
+              }
+              
+              // 通知 TableBlot 保存高度
+              if (onHeightUpdate) {
+                onHeightUpdate(finalHeightStr);
               }
             };
             
@@ -1212,13 +1264,15 @@ const MetricTableSection = memo(({ table, metrics, getColumnLetter, onHeaderHeig
   };
 
   return (
-    <div style={{
-      width: width,
-      overflowX: 'auto',
-      overflowY: 'hidden',
-      borderRight: '2px solid #d1d5db',
-      flexShrink: 0,
-    }}>
+    <div 
+      data-table-section="metric"
+      style={{
+        width: width,
+        overflowX: 'auto',
+        overflowY: 'visible',  // 改为 visible，让外层容器处理垂直滚动
+        borderRight: '2px solid #d1d5db',
+        flexShrink: 0,
+      }}>
       <table
         style={{
           width: 'auto',
@@ -1359,12 +1413,14 @@ const FormulaTableSection = memo(({ table, formulaColumns, metrics, getColumnLet
   };
 
   return (
-    <div style={{
-      width: width,
-      overflowX: 'auto',
-      overflowY: 'hidden',
-      flexShrink: 0,
-    }}>
+    <div 
+      data-table-section="formula"
+      style={{
+        width: width,
+        overflowX: 'auto',
+        overflowY: 'visible',  // 改为 visible，让外层容器处理垂直滚动
+        flexShrink: 0,
+      }}>
       <table
         style={{
           width: 'auto',
