@@ -1,102 +1,76 @@
-# 文档编辑器系统 - 开发文档
+# 文档编辑器系统 - 开发与使用指南
 
-一个基于 Next.js 的富文本文档编辑器系统，支持目录树管理、图表插入、多列布局等功能。
+一个基于 Next.js 的富文本文档编辑器系统，支持目录树管理、动态图表、数据表格、多列布局、文件附件、实时协作等功能。
 
 ## 📋 目录
 
-- [项目概述](#项目概述)
+- [功能概述](#功能概述)
 - [技术栈](#技术栈)
-- [项目结构](#项目结构)
 - [快速开始](#快速开始)
-- [开发工作流](#开发工作流)
-  - [本地开发流程](#本地开发流程)
-  - [代码提交和同步](#代码提交和同步)
-  - [数据库迁移](#数据库迁移)
-- [部署指南](#部署指南)
-  - [部署架构](#部署架构)
-  - [环境配置](#环境配置)
-  - [服务器部署步骤](#服务器部署步骤)
-  - [部署后更新](#部署后更新)
-  - [故障排查](#故障排查)
-- [数据库设计](#数据库设计)
+- [项目结构](#项目结构)
+- [核心功能使用指南](#核心功能使用指南)
+  - [编辑器基础操作](#编辑器基础操作)
+  - [目录树管理](#目录树管理)
+  - [插入图表](#插入图表)
+  - [插入数据表格](#插入数据表格)
+  - [插入多列布局](#插入多列布局)
+  - [文件上传与附件](#文件上传与附件)
 - [开发指南](#开发指南)
+  - [添加新的 Quill Blot](#添加新的-quill-blot)
   - [添加新的 API 路由](#添加新的-api-路由)
-  - [创建新的组件](#创建新的组件)
-  - [扩展富文本编辑器功能](#扩展富文本编辑器功能)
   - [添加新的数据库表](#添加新的数据库表)
-  - [添加新的资源类型](#添加新的资源类型)
-- [API 文档](#api-文档)
-- [组件文档](#组件文档)
+  - [添加新的 Hook](#添加新的-hook)
+- [数据库设计](#数据库设计)
+- [权限系统](#权限系统)
+- [部署指南](#部署指南)
+- [常用命令](#常用命令)
 - [常见问题](#常见问题)
 
-## 🎯 项目概述
+---
 
-本项目是一个功能完整的文档编辑和管理系统，主要特性包括：
+## 🎯 功能概述
 
-- **富文本编辑**：基于 Quill 的富文本编辑器，支持格式化、图片、列表等
-- **目录树管理**：支持多级目录和文档的树形结构管理
-- **图表功能**：支持插入动态图表（基于 ECharts）
-- **多列布局**：支持在文档中插入多列布局
-- **资源管理**：统一的资源管理系统（图片、图表等）
-- **数据库持久化**：所有数据保存到 PostgreSQL 数据库
+### 已实现功能
+
+| 功能 | 描述 | 相关组件/文件 |
+|------|------|--------------|
+| **富文本编辑** | 基于 Quill 的所见即所得编辑器 | `QuillEditor.tsx`, `RichTextEditor.tsx` |
+| **实时协作** | 基于 YJS + WebSocket 的多人实时编辑 | `RichTextEditor.tsx`, `y-websocket` |
+| **目录树管理** | 支持公共目录和私有目录的树形管理 | `EditorSidebar.tsx`, `TocItem.tsx` |
+| **动态图表** | 基于 ECharts 的可交互图表，支持数据源绑定 | `ChartData.tsx`, `lib/quill/formats/chart.ts` |
+| **数据表格** | 动态数据表格，支持公式列计算 | `TableData.tsx`, `lib/quill/formats/table.ts` |
+| **多列布局** | 支持在文档中插入多列布局 | `MultiColumnLayout.tsx`, `lib/quill/formats/multi-column.ts` |
+| **文件附件** | 支持上传和预览 PDF、Office 文档等 | `FileUploadDialog.tsx`, `FilePreviewModal.tsx` |
+| **用户认证** | 基于 NextAuth 的邮箱验证码登录 | `app/(auth)/` |
+| **权限控制** | 支持文档级别的查看/编辑权限管理 | `lib/auth/permissions.ts` |
+| **回收站** | 支持软删除和恢复 | `TrashDialog.tsx`, `trash` 表 |
+| **文档搜索** | 支持全文搜索文档内容 | `DocumentSearchDialog.tsx` |
+
+---
 
 ## 🛠 技术栈
 
 - **框架**: Next.js 16 (App Router)
 - **语言**: TypeScript
-- **数据库**: PostgreSQL
-- **ORM**: Drizzle ORM
-- **富文本编辑器**: Quill
+- **数据库**: PostgreSQL + Drizzle ORM
+- **富文本编辑器**: Quill 2.0
+- **实时协作**: YJS + y-websocket
 - **图表库**: ECharts + echarts-for-react
+- **表格库**: TanStack Table
+- **UI组件**: Ant Design 6
 - **样式**: Tailwind CSS 4
+- **认证**: NextAuth v5
 - **包管理**: Bun
 
-## 📁 项目结构
-
-```
-my-app/
-├── app/                          # Next.js App Router
-│   ├── api/                      # API 路由
-│   │   ├── nodes/                # 节点（目录/文档）API
-│   │   ├── documents/            # 文档内容 API
-│   │   └── chart-data/           # 图表数据 API
-│   ├── editor/                   # 编辑器页面
-│   │   ├── layout.tsx           # 编辑器布局（目录树 + 编辑器）
-│   │   ├── page.tsx              # 编辑器主页面
-│   │   └── context.tsx           # 编辑器上下文
-│   └── globals.css              # 全局样式
-│
-├── components/                    # React 组件
-│   ├── RichTextEditor.tsx        # 富文本编辑器（包装组件）
-│   ├── RichTextEditorCore.tsx    # 富文本编辑器核心
-│   ├── ChartConfigDialog.tsx     # 图表配置对话框
-│   ├── MultiColumnConfigDialog.tsx # 多列布局配置对话框
-│   ├── SaveNotification.tsx       # 保存通知弹窗
-│   └── ...                       # 其他组件
-│
-├── lib/                          # 工具库
-│   ├── db/                       # 数据库相关
-│   │   ├── schema.ts             # 数据库表结构定义
-│   │   ├── queries.ts            # 数据库查询函数
-│   │   ├── node-utils.ts         # 节点工具函数
-│   │   └── migrate.ts            # 数据库迁移脚本
-│   └── quill/                    # Quill 相关
-│       ├── formats/              # 自定义格式（Chart, MultiColumn）
-│       └── utils/                # Quill 工具函数
-│
-├── types/                        # TypeScript 类型定义
-│   └── content.ts                # 内容类型（Delta JSON）
-│
-└── drizzle/                      # 数据库迁移文件
-```
+---
 
 ## 🚀 快速开始
 
 ### 1. 环境要求
 
-- Node.js 18+ 或 Bun
-- PostgreSQL 数据库
-- Bun 包管理器（推荐）
+- Node.js 18+ 或 Bun 1.0+
+- PostgreSQL 15+
+- 推荐使用 Bun 作为包管理器
 
 ### 2. 安装依赖
 
@@ -109,10 +83,26 @@ bun install
 创建 `.env.local` 文件：
 
 ```env
+# 数据库连接
 DATABASE_URL=postgresql://user:password@localhost:5432/dbname
+
+# NextAuth 配置
+AUTH_SECRET=your-secret-key-here  # 运行 openssl rand -base64 32 生成
+AUTH_URL=http://localhost:3000
+
+# WebSocket 配置（实时协作）
+NEXT_PUBLIC_WS_HOST=localhost
+NEXT_PUBLIC_WS_PORT=1234
+
+# 邮件配置（验证码登录）
+EMAIL_HOST=smtp.example.com
+EMAIL_PORT=465
+EMAIL_USER=your-email@example.com
+EMAIL_PASSWORD=your-email-password
+EMAIL_FROM=noreply@example.com
 ```
 
-### 4. 数据库迁移
+### 4. 数据库初始化
 
 ```bash
 # 生成迁移文件
@@ -121,615 +111,445 @@ bun run db:generate
 # 执行迁移
 bun run db:migrate
 
-# 可视化数据库（可选）
+# 创建管理员账户
+bun run db:create-admin
+
+# 可选：查看数据库
 bun run db:studio
 ```
 
 ### 5. 启动开发服务器
 
 ```bash
+# 方式 1: 只启动 Next.js（无实时协作）
 bun run dev
+
+# 方式 2: 同时启动 Next.js 和 WebSocket 服务器（支持实时协作）
+bun run dev:test
 ```
 
 访问 http://localhost:3000
 
-### 6. 下一步
+---
 
-- 📖 阅读 [开发工作流](#开发工作流) 了解如何开发和提交代码
-- 🚀 阅读 [部署指南](#部署指南) 了解如何部署到生产环境
-- 📚 查看 [开发指南](#开发指南) 了解如何扩展功能
-
-## 🔄 开发工作流
-
-### 本地开发流程
-
-#### 1. 克隆项目（首次）
-
-```bash
-git clone <your-repo-url>
-cd my-app
-bun install
-```
-
-#### 2. 配置本地环境
-
-创建 `.env.local` 文件：
-
-```env
-# 数据库连接（本地开发）
-DATABASE_URL=postgresql://user:password@localhost:5432/dbname
-
-# NextAuth 配置
-AUTH_SECRET=your-secret-key-here
-AUTH_URL=http://localhost:3000
-
-# WebSocket 配置（本地开发）
-NEXT_PUBLIC_WS_HOST=localhost
-NEXT_PUBLIC_WS_PORT=1234
-```
-
-#### 3. 启动开发服务器
-
-```bash
-# 方式 1: 只启动 Next.js（推荐）
-bun run dev
-
-# 方式 2: 同时启动 Next.js 和 WebSocket 服务器（协作编辑需要）
-bun run dev:test
-```
-
-#### 4. 开发时注意事项
-
-- ✅ **代码修改**: 修改代码后，Next.js 会自动热重载
-- ✅ **数据库变更**: 修改 `lib/db/schema.ts` 后，需要生成并执行迁移
-- ✅ **环境变量**: 修改 `.env.local` 后需要重启开发服务器
-- ✅ **类型检查**: IDE 会自动进行 TypeScript 类型检查
-
-### 代码提交和同步
-
-#### 推荐的 Git 工作流
-
-```bash
-# 1. 创建功能分支
-git checkout -b feature/my-new-feature
-
-# 2. 开发并测试
-# ... 编写代码 ...
-
-# 3. 检查代码质量
-bun run lint
-
-# 4. 提交代码
-git add .
-git commit -m "feat: 添加新功能描述"
-
-# 5. 推送到远程仓库
-git push origin feature/my-new-feature
-
-# 6. 创建 Pull Request（在 GitHub/GitLab 上）
-# 7. 代码审查通过后合并到主分支
-```
-
-#### 提交信息规范
-
-使用 [Conventional Commits](https://www.conventionalcommits.org/) 规范：
-
-- `feat:` 新功能
-- `fix:` 修复 bug
-- `docs:` 文档更新
-- `style:` 代码格式调整（不影响功能）
-- `refactor:` 代码重构
-- `perf:` 性能优化
-- `test:` 测试相关
-- `chore:` 构建/工具相关
-
-示例：
-```bash
-git commit -m "feat: 添加用户头像上传功能"
-git commit -m "fix: 修复文档保存时的并发问题"
-git commit -m "docs: 更新 API 文档"
-```
-
-### 数据库迁移
-
-#### 开发时的迁移流程
-
-```bash
-# 1. 修改 lib/db/schema.ts
-# 例如：添加新字段、新表等
-
-# 2. 生成迁移文件
-bun run db:generate
-# 这会在 drizzle/ 目录下生成新的迁移文件
-
-# 3. 在本地测试迁移
-bun run db:migrate
-
-# 4. 验证迁移结果
-bun run db:studio  # 可视化查看数据库
-
-# 5. 提交迁移文件到 Git
-git add drizzle/
-git commit -m "feat: 添加用户表迁移"
-```
-
-#### ⚠️ 重要提示
-
-- ✅ **迁移文件必须提交**: `drizzle/` 目录下的迁移文件需要提交到 Git
-- ✅ **不要手动修改迁移文件**: 迁移文件由 Drizzle 自动生成
-- ✅ **生产环境迁移**: 部署到服务器后需要执行 `bun run db:migrate`
-
-## 🚀 部署指南
-
-### 部署架构
-
-项目使用 **Docker + Docker Compose + Nginx** 进行生产部署：
+## 📁 项目结构
 
 ```
-互联网用户
-    │
-    │ HTTPS (443)
-    ▼
-┌─────────┐
-│ Nginx   │  ← 反向代理 + SSL 终端
-└─────────┘
-    │
-    ├─── HTTP (3000) ──> Docker: Next.js 应用
-    │
-    └─── WebSocket (1234) ──> Docker: WebSocket 服务器
+my-app/
+├── app/                          # Next.js App Router
+│   ├── (app)/                    # 应用路由组
+│   │   ├── admin/                # 管理后台
+│   │   │   └── permissions/      # 权限管理页面
+│   │   ├── api/                  # API 路由
+│   │   │   ├── nodes/            # 公共目录 API
+│   │   │   ├── nodes-user/       # 私有目录 API
+│   │   │   ├── documents/        # 文档内容 API
+│   │   │   ├── chart-data/       # 图表数据 API
+│   │   │   ├── table-data/       # 表格数据 API
+│   │   │   ├── files/            # 文件上传/下载 API
+│   │   │   ├── permissions/      # 权限管理 API
+│   │   │   ├── search/           # 搜索 API
+│   │   │   └── trash/            # 回收站 API
+│   │   └── editor/               # 编辑器页面
+│   │       ├── layout.tsx        # 编辑器布局（侧边栏 + 主区域）
+│   │       ├── page.tsx          # 编辑器主页面
+│   │       └── context.tsx       # 编辑器上下文
+│   ├── (auth)/                   # 认证路由组
+│   │   ├── auth.ts               # NextAuth 配置
+│   │   ├── login/                # 登录页面
+│   │   └── register/             # 注册页面
+│   └── globals.css               # 全局样式
+│
+├── components/                    # React 组件
+│   ├── editor/                   # 编辑器相关组件
+│   │   ├── EditorSidebar.tsx     # 侧边栏（目录树）
+│   │   ├── EditorHeader.tsx      # 顶部工具栏
+│   │   ├── TocItem.tsx           # 目录项组件
+│   │   └── TrashDialog.tsx       # 回收站对话框
+│   ├── chart/                    # 图表相关组件
+│   │   ├── ChartContainer.tsx    # 图表容器
+│   │   └── ChartEditDialog.tsx   # 图表编辑对话框
+│   ├── RichTextEditor.tsx        # 富文本编辑器（YJS 集成）
+│   ├── QuillEditor.tsx           # Quill 编辑器核心
+│   ├── ChartData.tsx             # 图表数据组件
+│   ├── TableData.tsx             # 表格数据组件
+│   ├── MultiColumnLayout.tsx     # 多列布局组件
+│   ├── ChartConfigDialog.tsx     # 图表配置对话框
+│   ├── TableConfigDialog.tsx     # 表格配置对话框
+│   ├── FileUploadDialog.tsx      # 文件上传对话框
+│   ├── FilePreviewModal.tsx      # 文件预览模态框
+│   ├── PDFViewer.tsx             # PDF 预览器
+│   ├── ExcelViewer.tsx           # Excel 预览器
+│   └── DOCXViewer.tsx            # Word 预览器
+│
+├── hooks/                        # 自定义 Hooks
+│   ├── useEditorData.ts          # 编辑器数据加载
+│   ├── useDocumentSave.ts        # 文档保存逻辑
+│   ├── useDocumentPermission.ts  # 文档权限检查
+│   ├── useDocumentOperations.ts  # 文档操作（创建/删除/移动）
+│   ├── useChartData.ts           # 图表数据获取（SWR）
+│   ├── useTableData.ts           # 表格数据获取（SWR）
+│   └── useItemContentLoader.ts   # 目录项内容加载
+│
+├── lib/                          # 工具库
+│   ├── db/                       # 数据库相关
+│   │   ├── schema.ts             # 数据库表结构定义
+│   │   ├── queries.ts            # 数据库查询函数
+│   │   ├── node-utils.ts         # 节点工具函数
+│   │   └── migrate.ts            # 数据库迁移脚本
+│   ├── quill/                    # Quill 自定义格式
+│   │   ├── formats/
+│   │   │   ├── chart.ts          # 图表 Blot
+│   │   │   ├── table.ts          # 表格 Blot
+│   │   │   ├── multi-column.ts   # 多列布局 Blot
+│   │   │   ├── file.ts           # 文件附件 Blot
+│   │   │   └── image.ts          # 图片 Blot
+│   │   └── utils/
+│   │       └── quill-instance.ts # Quill 实例管理
+│   ├── auth/
+│   │   └── permissions.ts        # 权限检查工具
+│   └── utils/
+│       ├── formula-parser.ts     # 公式解析器
+│       └── file-reference.ts     # 文件引用工具
+│
+├── types/                        # TypeScript 类型定义
+│   ├── content.ts                # 内容类型（Delta JSON）
+│   ├── editor.ts                 # 编辑器类型
+│   └── chart.ts                  # 图表类型
+│
+└── drizzle/                      # 数据库迁移文件
 ```
 
-**关键组件**:
-- **Docker**: 容器化应用，确保环境一致性
-- **Docker Compose**: 管理多个服务（app + websocket）
-- **Nginx**: 反向代理、SSL 终端、负载均衡
-- **Let's Encrypt**: 免费 SSL 证书
+---
 
-### 环境配置
+## 📖 核心功能使用指南
 
-#### 服务器环境要求
+### 编辑器基础操作
 
-- Linux 服务器（Ubuntu/Debian 推荐）
-- Docker & Docker Compose 已安装
-- Nginx 已安装
-- PostgreSQL 数据库（可在同一服务器或远程）
-- 域名已解析到服务器 IP
+#### 访问编辑器
 
-#### 生产环境变量配置
-
-在服务器上创建 `.env.production` 文件：
-
-```env
-# 数据库连接（生产环境）
-DATABASE_URL=postgresql://user:password@host:5432/dbname
-
-# NextAuth 配置
-AUTH_SECRET=your-production-secret-key-here
-AUTH_URL=https://yourdomain.com
-
-# WebSocket 配置（生产环境）
-WS_HOST=yourdomain.com
-WS_PORT=443
-NEXT_PUBLIC_WS_HOST=yourdomain.com
-NEXT_PUBLIC_WS_PORT=443
-
-# 其他配置
-NODE_ENV=production
-```
-
-**⚠️ 安全提示**:
-- `.env.production` 文件**不要提交到 Git**
-- 使用强密码和随机生成的 `AUTH_SECRET`
-- 定期轮换密钥
-
-### 服务器部署步骤
-
-#### 首次部署
-
-##### 1. 准备服务器环境
-
-```bash
-# SSH 连接到服务器
-ssh user@your-server-ip
-
-# 安装 Docker（如果未安装）
-curl -fsSL https://get.docker.com -o get-docker.sh
-sudo sh get-docker.sh
-
-# 安装 Docker Compose（如果未安装）
-sudo apt-get update
-sudo apt-get install docker-compose-plugin
-
-# 安装 Nginx（如果未安装）
-sudo apt-get install nginx
-```
-
-##### 2. 克隆项目到服务器
-
-```bash
-cd /var/www
-git clone <your-repo-url> my-app
-cd my-app
-```
-
-##### 3. 配置环境变量
-
-```bash
-# 创建生产环境变量文件
-cp env.production.template .env.production
-nano .env.production  # 编辑并填入实际值
-```
-
-##### 4. 配置 Nginx
-
-创建 Nginx 配置文件 `/etc/nginx/sites-available/yourdomain.com`:
-
-```nginx
-# HTTP 服务器 - 重定向到 HTTPS
-server {
-    listen 80;
-    listen [::]:80;
-    server_name yourdomain.com;
-
-    # Let's Encrypt 验证路径
-    location /.well-known/acme-challenge/ {
-        root /var/www/certbot;
-    }
-
-    # 其他请求重定向到 HTTPS
-    location / {
-        return 301 https://$host$request_uri;
-    }
-}
-
-# HTTPS 服务器
-server {
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
-    server_name yourdomain.com;
-
-    # SSL 证书（Certbot 会自动配置）
-    ssl_certificate /etc/letsencrypt/live/yourdomain.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/yourdomain.com/privkey.pem;
-    include /etc/letsencrypt/options-ssl-nginx.conf;
-    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
-
-    # 代理到 Next.js 应用
-    location / {
-        proxy_pass http://localhost:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
-    }
-
-    # WebSocket 代理
-    location /ws {
-        proxy_pass http://localhost:1234;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 86400;
-        proxy_send_timeout 86400;
-    }
-}
-```
-
-启用配置：
-
-```bash
-sudo ln -s /etc/nginx/sites-available/yourdomain.com /etc/nginx/sites-enabled/
-sudo nginx -t  # 测试配置
-sudo systemctl reload nginx
-```
+1. 登录系统后，访问 `/editor` 进入编辑器
+2. 左侧为目录树，右侧为编辑区域
+3. 点击目录项即可打开对应文档进行编辑
 
-##### 5. 申请 SSL 证书
-
-```bash
-# 安装 Certbot
-sudo apt-get install certbot python3-certbot-nginx
-
-# 申请证书（自动配置 Nginx）
-sudo certbot --nginx -d yourdomain.com
-
-# 测试自动续期
-sudo certbot renew --dry-run
-```
-
-##### 6. 构建并启动 Docker 容器
-
-```bash
-cd /var/www/my-app
-
-# 构建镜像
-docker-compose build
+#### 文本格式化
 
-# 启动服务
-docker-compose up -d
+编辑器支持以下格式化操作：
 
-# 查看日志
-docker-compose logs -f app
-```
+- **标题**: 选中文本后点击工具栏的标题按钮（H1-H4）
+- **粗体/斜体/下划线**: 使用工具栏按钮或快捷键 Ctrl+B/I/U
+- **列表**: 有序列表和无序列表
+- **对齐**: 左对齐、居中、右对齐、两端对齐
+- **链接**: 选中文本后插入链接
 
-##### 7. 执行数据库迁移
+#### 斜杠命令
 
-```bash
-# 进入容器执行迁移
-docker-compose exec app bun run db:migrate
+在编辑器中输入 `/` 可以触发斜杠命令菜单，快速插入：
+- 图表
+- 表格
+- 多列布局
+- 文件附件
 
-# 或者如果服务器本地有 Bun
-cd /var/www/my-app
-bun run db:migrate
-```
+### 目录树管理
 
-##### 8. 初始化数据（可选）
+#### 目录结构
 
-```bash
-# 创建管理员账户
-docker-compose exec app bun run db:create-admin
+系统支持两种目录：
 
-# 初始化用户文件夹
-docker-compose exec app bun run db:init-folders
-```
+1. **公共目录** (`nodes` 表)
+   - 所有用户可见
+   - 通过权限控制访问
+   - 适合团队共享文档
 
-#### 验证部署
+2. **私有目录** (`nodes_user` 表)
+   - 仅创建者可见
+   - 每个用户独立的文档空间
+   - 自动创建"我的文档"根节点
 
-```bash
-# 检查容器状态
-docker-compose ps
+#### 目录操作
 
-# 检查 Nginx 状态
-sudo systemctl status nginx
+| 操作 | 方法 |
+|------|------|
+| 新建文档 | 点击 "+" 按钮或右键菜单 |
+| 重命名 | 双击文档名或右键菜单 |
+| 拖拽排序 | 拖拽目录项到目标位置 |
+| 删除 | 右键菜单选择删除（移入回收站） |
+| 恢复 | 打开回收站对话框，选择恢复 |
 
-# 检查端口监听
-sudo netstat -tlnp | grep -E ":(80|443|3000|1234)"
+### 插入图表
 
-# 访问网站
-curl -I https://yourdomain.com
-```
+#### 配置图表
 
-### 部署后更新
+1. 在编辑器中输入 `/chart` 或点击工具栏图表按钮
+2. 在配置对话框中选择：
+   - **数据指标**: 选择要展示的数据源
+   - **时间范围**: 设置开始和结束年份
+   - **Y轴范围**: 可选，设置Y轴最小/最大值
+3. 点击确定插入图表
 
-#### 标准更新流程
+#### 图表交互
 
-```bash
-# 1. SSH 连接到服务器
-ssh user@your-server-ip
+- **调整大小**: 拖拽图表底部边缘
+- **编辑配置**: 点击图表上的设置按钮
+- **查看数据**: 鼠标悬停显示 Tooltip
+- **删除**: 点击图表上的删除按钮
 
-# 2. 进入项目目录
-cd /var/www/my-app
+#### 图表数据结构
 
-# 3. 拉取最新代码
-git pull origin main  # 或你的主分支名
-
-# 4. 如果有数据库迁移，先执行迁移
-docker-compose exec app bun run db:migrate
-
-# 5. 重新构建并重启容器
-docker-compose build app
-docker-compose up -d app
-
-# 6. 查看日志确认启动成功
-docker-compose logs -f app
-```
-
-#### 快速更新脚本
-
-项目已包含部署脚本 `deploy.sh`，可以直接使用：
-
-```bash
-# 确保脚本有执行权限
-chmod +x deploy.sh
-
-# 执行部署
-./deploy.sh
-```
-
-脚本会自动执行以下操作：
-1. ✅ 拉取最新代码（如果使用 Git）
-2. ✅ 构建 Docker 镜像
-3. ✅ 执行数据库迁移
-4. ✅ 重启服务
-5. ✅ 检查服务状态
-
-**注意**: 首次使用前需要：
-- 确保 `.env.production` 文件已配置
-- 确保 Docker 和 Docker Compose 已安装
-- 确保有足够的权限执行 Docker 命令
-
-### 故障排查
-
-#### 容器无法启动
-
-```bash
-# 查看容器日志
-docker-compose logs app
-
-# 查看容器状态
-docker-compose ps
-
-# 进入容器调试
-docker-compose exec app sh
-```
-
-#### 数据库连接失败
-
-```bash
-# 检查环境变量
-docker-compose exec app env | grep DATABASE_URL
-
-# 测试数据库连接
-docker-compose exec app bun run db:test
-```
-
-#### Nginx 502 Bad Gateway
-
-```bash
-# 检查 Nginx 错误日志
-sudo tail -f /var/log/nginx/error.log
-
-# 检查容器是否运行
-docker-compose ps
-
-# 检查端口是否监听
-sudo netstat -tlnp | grep 3000
-```
-
-#### SSL 证书问题
-
-```bash
-# 检查证书状态
-sudo certbot certificates
-
-# 手动续期
-sudo certbot renew
-
-# 检查证书文件
-ls -la /etc/letsencrypt/live/yourdomain.com/
-```
-
-#### 查看实时日志
-
-```bash
-# 应用日志
-docker-compose logs -f app
-
-# WebSocket 日志
-docker-compose logs -f websocket
-
-# Nginx 访问日志
-sudo tail -f /var/log/nginx/access.log
-
-# Nginx 错误日志
-sudo tail -f /var/log/nginx/error.log
-```
-
-### 常用部署命令
-
-```bash
-# 启动所有服务
-docker-compose up -d
-
-# 停止所有服务
-docker-compose down
-
-# 重启服务
-docker-compose restart app
-
-# 查看服务状态
-docker-compose ps
-
-# 查看日志
-docker-compose logs -f [service-name]
-
-# 进入容器
-docker-compose exec app sh
-
-# 重新构建镜像
-docker-compose build [service-name]
-
-# 清理未使用的镜像和容器
-docker system prune -a
-```
-
-## 🗄 数据库设计
-
-### 核心表结构
-
-#### 1. `documents` - 文档表
-存储文档的 Delta JSON 内容。
+图表配置保存在 Delta JSON 中：
 
 ```typescript
 {
-  id: number;
-  content: jsonb;        // Delta JSON 格式的内容
-  createdAt: timestamp;
-  updatedAt: timestamp;
+  insert: {
+    chart: {
+      metricId: 1,           // 数据指标 ID
+      startYear: '2021',     // 开始年份
+      endYear: '2025',       // 结束年份
+      yAxisMin: 0,           // Y轴最小值（可选）
+      yAxisMax: 100,         // Y轴最大值（可选）
+      height: '400px',       // 图表高度
+    }
+  }
 }
 ```
 
-#### 2. `nodes` - 节点表（目录和文档）
-统一存储目录和文档节点，支持树形结构。
+### 插入数据表格
+
+#### 配置表格
+
+1. 在编辑器中输入 `/table` 或点击工具栏表格按钮
+2. 在配置对话框中选择：
+   - **数据指标**: 选择多个要展示的指标
+   - **日期范围**: 设置开始和结束日期
+3. 点击确定插入表格
+
+#### 表格功能
+
+- **排序**: 点击列头可排序
+- **调整大小**: 拖拽表格底部边缘
+- **添加公式列**: 点击 "+" 按钮添加计算列
+
+#### 公式列
+
+表格支持添加自定义公式列，语法：
+
+```
+column_name = 公式表达式
+```
+
+公式示例：
+- `A - B`：计算两列差值
+- `A / B * 100`：计算百分比
+- `(A + B) / 2`：计算平均值
+
+公式支持的操作符：`+`, `-`, `*`, `/`, `(`, `)`
+
+### 插入多列布局
+
+#### 配置布局
+
+1. 在编辑器中输入 `/columns` 或点击工具栏布局按钮
+2. 选择列数（2-4列）和行数
+3. 点击确定插入布局
+
+#### 布局操作
+
+- 每个单元格可以独立插入图表或图片
+- 点击单元格显示插入选项
+- 支持调整整体高度
+
+### 文件上传与附件
+
+#### 上传文件
+
+1. 在编辑器中输入 `/file` 或点击工具栏附件按钮
+2. 选择文件或拖拽到上传区域
+3. 支持的格式：PDF、Word、Excel、图片等
+
+#### 文件预览
+
+点击已插入的文件附件，可以预览：
+- **PDF**: 内置 PDF 阅读器
+- **Word (.docx)**: 在线预览
+- **Excel (.xlsx)**: 表格预览
+- **图片**: 图片查看器
+
+---
+
+## 🔧 开发指南
+
+### 添加新的 Quill Blot
+
+Quill Blot 是自定义的嵌入式组件，用于在编辑器中渲染复杂内容。
+
+#### 步骤 1: 创建 Blot 文件
+
+在 `lib/quill/formats/` 下创建新文件，例如 `my-component.ts`：
 
 ```typescript
-{
-  id: number;
-  title: string;         // 节点标题
-  isDirectory: boolean; // 是否为目录
-  parentId: number | null; // 父节点ID（自引用）
-  level: number;        // 层级深度
-  sortOrder: number;    // 排序顺序
-  path: string;         // 完整路径（如 "介绍/配置环境"）
-  pathSegments: jsonb;  // 路径段数组
-  documentId: number | null; // 关联的文档ID（仅文档节点有值）
-  createdAt: timestamp;
-  updatedAt: timestamp;
+import React from 'react';
+import { createRoot, Root } from 'react-dom/client';
+import Quill from 'quill';
+import MyComponent from '@/components/MyComponent';
+import { getGlobalQuillInstance } from '@/lib/quill/utils/quill-instance';
+
+const BlockEmbed = Quill.import('blots/block/embed') as any;
+
+// 定义 Blot 值类型
+export type MyBlotValue = {
+  config: string;
+  height?: string;
+};
+
+export class MyBlot extends BlockEmbed {
+  static blotName = 'myComponent';  // 唯一名称
+  static tagName = 'div';
+  static className = 'ql-my-component';
+  
+  private static isRegistered = false;
+  private reactRoot: Root | null = null;
+
+  // 创建 DOM 节点
+  static create(value: MyBlotValue) {
+    const node = document.createElement(this.tagName);
+    node.setAttribute('data-config', value.config);
+    node.setAttribute('data-height', value.height || '200px');
+    node.classList.add(this.className);
+    node.style.height = value.height || '200px';
+    return node;
+  }
+
+  // 从 DOM 读取值
+  static value(node: HTMLElement): MyBlotValue {
+    return {
+      config: node.getAttribute('data-config') || '',
+      height: node.getAttribute('data-height') || '200px',
+    };
+  }
+
+  // 挂载时渲染 React 组件
+  attach() {
+    super.attach();
+    this.renderComponent();
+  }
+
+  renderComponent() {
+    const domNode = this.domNode as HTMLElement;
+    const value = (this.constructor as typeof MyBlot).value(domNode);
+    const quill = getGlobalQuillInstance();
+    
+    const element = React.createElement(MyComponent, {
+      config: value.config,
+      height: value.height,
+      onUpdate: (newConfig) => {
+        // 更新 DOM 属性
+        domNode.setAttribute('data-config', newConfig);
+        // 触发 Quill 内容变更
+        if (quill && typeof (quill as any).update === 'function') {
+          (quill as any).update('user');
+        }
+      },
+      onDelete: () => {
+        if (!quill) return;
+        const blot = (quill as any).scroll.find(domNode, true);
+        if (blot) {
+          const index = blot.offset((quill as any).scroll);
+          quill.deleteText(index, 1, 'user');
+        }
+      },
+    });
+    
+    if (!this.reactRoot) {
+      this.reactRoot = createRoot(domNode);
+    }
+    this.reactRoot.render(element);
+  }
+
+  // 卸载时清理
+  detach() {
+    if (this.reactRoot) {
+      const root = this.reactRoot;
+      this.reactRoot = null;
+      setTimeout(() => root.unmount());
+    }
+    super.detach();
+  }
+
+  // 注册 Blot
+  static register() {
+    if (MyBlot.isRegistered) return;
+    MyBlot.isRegistered = true;
+    try {
+      Quill.register(MyBlot, true);
+    } catch (e: any) {
+      if (!e?.message?.includes('already registered')) {
+        console.error('MyBlot registration failed:', e);
+      }
+    }
+  }
 }
 ```
 
-#### 3. `resources` - 资源表
-存储图片、图表等资源。
+#### 步骤 2: 在 QuillEditor 中注册
+
+在 `components/QuillEditor.tsx` 的初始化代码中添加：
 
 ```typescript
-{
-  id: number;
-  type: 'image' | 'chart' | 'file';
-  imageData: text;      // base64 编码（当前使用）
-  imagePath: string;   // 文件路径（未来使用）
-  imageMimeType: string;
-  chartConfig: jsonb;   // 图表配置
-  fileName: string;
-  fileSize: number;
-  createdAt: timestamp;
-}
+import { MyBlot } from '@/lib/quill/formats/my-component';
+
+// 在 Quill 初始化之前注册
+MyBlot.register();
 ```
 
-#### 4. `document_resources` - 文档资源关联表
-多对多关系，记录文档引用的资源。
+#### 步骤 3: 添加插入逻辑
 
 ```typescript
-{
-  id: number;
-  documentId: number;
-  resourceId: number;
-  positionInDelta: number; // 在 Delta ops 中的位置
-  createdAt: timestamp;
-}
+// 在需要插入的地方调用
+const quill = getGlobalQuillInstance();
+const range = quill.getSelection();
+const index = range ? range.index : quill.getLength();
+
+quill.insertEmbed(index, 'myComponent', {
+  config: 'initial-config',
+  height: '300px',
+}, 'user');
 ```
-
-### 表关系
-
-- `nodes` → `documents` (多对一，通过 `documentId`)
-- `nodes` → `nodes` (自引用，通过 `parentId`，树形结构)
-- `documents` ↔ `resources` (多对多，通过 `document_resources`)
-
-## 📖 开发指南
 
 ### 添加新的 API 路由
 
 #### 步骤 1: 创建路由文件
 
-在 `app/api/` 下创建新的路由文件，例如 `app/api/my-feature/route.ts`：
+在 `app/(app)/api/` 下创建新的路由，例如 `app/(app)/api/my-feature/route.ts`：
 
 ```typescript
 import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@/app/(auth)/auth';
+import { db } from '@/lib/db/queries';
 
 // GET 请求
 export async function GET(request: NextRequest) {
   try {
-    // 处理逻辑
-    return NextResponse.json({ success: true, data: {} });
-  } catch (error) {
+    // 认证检查
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
+    // 获取查询参数
+    const searchParams = request.nextUrl.searchParams;
+    const id = searchParams.get('id');
+
+    // 业务逻辑
+    const data = await getMyData(id);
+
+    return NextResponse.json({ success: true, data });
+  } catch (error: any) {
+    console.error('Error:', error);
     return NextResponse.json(
-      { success: false, error: 'Error message' },
+      { success: false, error: error.message },
       { status: 500 }
     );
   }
@@ -738,142 +558,54 @@ export async function GET(request: NextRequest) {
 // POST 请求
 export async function POST(request: NextRequest) {
   try {
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
-    // 处理逻辑
-    return NextResponse.json({ success: true, data: {} });
-  } catch (error) {
+    
+    // 验证请求体
+    if (!body.requiredField) {
+      return NextResponse.json(
+        { success: false, error: 'Missing required field' },
+        { status: 400 }
+      );
+    }
+
+    // 业务逻辑
+    const result = await createMyData(body);
+
+    return NextResponse.json({ success: true, data: result });
+  } catch (error: any) {
+    console.error('Error:', error);
     return NextResponse.json(
-      { success: false, error: 'Error message' },
+      { success: false, error: error.message },
       { status: 500 }
     );
   }
 }
 ```
 
-#### 步骤 2: 添加查询函数（如需要）
+#### 步骤 2: 添加查询函数
 
-在 `lib/db/queries.ts` 中添加数据库查询函数：
+在 `lib/db/queries.ts` 中添加：
 
 ```typescript
-export async function getMyFeature() {
+export async function getMyData(id: string | null) {
+  if (id) {
+    return await db.select().from(myTable).where(eq(myTable.id, parseInt(id)));
+  }
   return await db.select().from(myTable);
 }
 
-export async function createMyFeature(data: NewMyFeature) {
+export async function createMyData(data: NewMyData) {
   return await db.insert(myTable).values(data).returning();
 }
 ```
-
-#### 步骤 3: 在前端调用
-
-```typescript
-const response = await fetch('/api/my-feature', {
-  method: 'GET',
-  // 或 POST
-  // method: 'POST',
-  // headers: { 'Content-Type': 'application/json' },
-  // body: JSON.stringify({ data }),
-});
-const result = await response.json();
-```
-
-### 创建新的组件
-
-#### 步骤 1: 创建组件文件
-
-在 `components/` 目录下创建新组件，例如 `components/MyComponent.tsx`：
-
-```typescript
-'use client';
-
-interface MyComponentProps {
-  title: string;
-  onAction?: () => void;
-}
-
-export default function MyComponent({ title, onAction }: MyComponentProps) {
-  return (
-    <div className="p-4 bg-white rounded-lg shadow">
-      <h2>{title}</h2>
-      {onAction && (
-        <button onClick={onAction} className="mt-2 px-4 py-2 bg-blue-500 text-white rounded">
-          操作
-        </button>
-      )}
-    </div>
-  );
-}
-```
-
-#### 步骤 2: 使用组件
-
-```typescript
-import MyComponent from '@/components/MyComponent';
-
-export default function MyPage() {
-  return (
-    <MyComponent 
-      title="我的组件"
-      onAction={() => console.log('Action!')}
-    />
-  );
-}
-```
-
-### 扩展富文本编辑器功能
-
-#### 添加新的自定义格式（Blot）
-
-1. **创建 Blot 文件**
-
-在 `lib/quill/formats/` 下创建新文件，例如 `lib/quill/formats/my-format.ts`：
-
-```typescript
-import Quill from 'quill';
-
-const BlockEmbed = Quill.import('blots/block/embed');
-
-export class MyFormatBlot extends BlockEmbed {
-  static blotName = 'myFormat';
-  static tagName = 'div';
-  static className = 'ql-my-format';
-
-  static create(value: any) {
-    const node = super.create();
-    node.setAttribute('data-value', JSON.stringify(value));
-    return node;
-  }
-
-  static value(node: HTMLElement) {
-    return JSON.parse(node.getAttribute('data-value') || '{}');
-  }
-}
-
-// 注册 Blot
-MyFormatBlot.register = function() {
-  if (!this.isRegistered) {
-    Quill.register(this, true);
-    this.isRegistered = true;
-  }
-};
-
-export default MyFormatBlot;
-```
-
-2. **在 RichTextEditorCore 中注册**
-
-在 `components/RichTextEditorCore.tsx` 中：
-
-```typescript
-import { MyFormatBlot } from '@/lib/quill/formats/my-format';
-
-// 在 initializeQuill 函数中
-MyFormatBlot.register();
-```
-
-3. **添加工具栏按钮（可选）**
-
-创建工具栏按钮组件，参考 `components/ChartToolbarButton.tsx`
 
 ### 添加新的数据库表
 
@@ -884,9 +616,21 @@ MyFormatBlot.register();
 export const myTable = pgTable('my_table', {
   id: serial('id').primaryKey(),
   name: varchar('name', { length: 200 }).notNull(),
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  data: jsonb('data'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-}, (table) => ({
-  nameIdx: index('my_table_name_idx').on(table.name),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (table) => [
+  index('my_table_user_id_idx').on(table.userId),
+  index('my_table_name_idx').on(table.name),
+]);
+
+// 定义关系
+export const myTableRelations = relations(myTable, ({ one }) => ({
+  user: one(users, {
+    fields: [myTable.userId],
+    references: [users.id],
+  }),
 }));
 
 // 导出类型
@@ -894,207 +638,283 @@ export type MyTable = typeof myTable.$inferSelect;
 export type NewMyTable = typeof myTable.$inferInsert;
 ```
 
-#### 步骤 2: 生成迁移文件
+#### 步骤 2: 生成并执行迁移
 
 ```bash
+# 生成迁移文件
 bun run db:generate
-```
 
-#### 步骤 3: 执行迁移
-
-```bash
+# 执行迁移
 bun run db:migrate
 ```
 
-#### 步骤 4: 添加查询函数
+### 添加新的 Hook
 
-在 `lib/db/queries.ts` 中添加：
+#### 数据获取 Hook（使用 SWR）
 
 ```typescript
-export async function getMyTable() {
-  return await db.select().from(myTable);
+// hooks/useMyData.ts
+import useSWR from 'swr';
+
+const fetcher = (url: string) => fetch(url).then(res => res.json());
+
+interface UseMyDataOptions {
+  id: number;
+  enabled?: boolean;
 }
 
-export async function createMyTable(data: NewMyTable) {
-  return await db.insert(myTable).values(data).returning();
-}
-```
+export function useMyData({ id, enabled = true }: UseMyDataOptions) {
+  const { data, error, isLoading, mutate } = useSWR(
+    enabled ? `/api/my-feature?id=${id}` : null,
+    fetcher,
+    {
+      revalidateOnFocus: false,
+      dedupingInterval: 5000,
+    }
+  );
 
-### 添加新的资源类型
-
-#### 步骤 1: 更新 schema.ts
-
-在 `resources` 表中添加新字段（如需要）：
-
-```typescript
-export const resources = pgTable('resources', {
-  // ... 现有字段
-  myResourceType: jsonb('my_resource_type'), // 新资源类型的数据
-});
-```
-
-#### 步骤 2: 更新类型定义
-
-在 `lib/db/schema.ts` 中更新 `Resource` 类型，或在查询时处理新字段。
-
-#### 步骤 3: 在文档中使用
-
-在 Delta JSON 中引用资源：
-
-```typescript
-{
-  ops: [
-    { insert: '文本内容\n' },
-    { insert: { myResource: resourceId } }, // 引用资源ID
-    { insert: '\n' }
-  ]
+  return {
+    data: data?.data,
+    loading: isLoading,
+    error: error || (data?.success === false ? data.error : null),
+    refresh: mutate,
+  };
 }
 ```
 
-#### 步骤 4: 创建资源管理组件
+#### 状态管理 Hook
 
-创建组件来管理和显示新资源类型，参考 `components/ChartData.tsx`
-
-## 📡 API 文档
-
-### 节点 API (`/api/nodes`)
-
-#### GET `/api/nodes`
-获取节点列表或树形结构。
-
-**查询参数：**
-- `parentId`: 父节点ID（可选）
-- `tree`: `true` 返回完整树形结构
-
-**示例：**
 ```typescript
-// 获取根节点
-fetch('/api/nodes')
+// hooks/useMyState.ts
+import { useState, useCallback } from 'react';
 
-// 获取指定父节点的子节点
-fetch('/api/nodes?parentId=1')
+export function useMyState(initialValue: string) {
+  const [value, setValue] = useState(initialValue);
+  const [loading, setLoading] = useState(false);
 
-// 获取完整树形结构
-fetch('/api/nodes?tree=true')
-```
+  const updateValue = useCallback(async (newValue: string) => {
+    setLoading(true);
+    try {
+      const response = await fetch('/api/my-feature', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: newValue }),
+      });
+      const result = await response.json();
+      if (result.success) {
+        setValue(newValue);
+      }
+      return result;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-#### POST `/api/nodes`
-创建新节点（目录或文档）。
-
-**请求体：**
-```typescript
-{
-  title: string;
-  isDirectory: boolean;
-  parentId?: number | null;
-  content?: ContentDelta; // 仅文档节点需要
+  return { value, loading, updateValue };
 }
 ```
 
-#### PUT `/api/nodes/[id]`
-更新节点。
+---
 
-**请求体：**
+## 🗄 数据库设计
+
+### 核心表结构
+
+#### 用户相关
+
+| 表名 | 描述 |
+|------|------|
+| `users` | 用户信息（邮箱、密码、角色） |
+| `email_verification_codes` | 邮箱验证码（登录/注册） |
+
+#### 文档相关
+
+| 表名 | 描述 |
+|------|------|
+| `nodes` | 公共目录节点（树形结构） |
+| `nodes_user` | 私有目录节点（每用户独立） |
+| `documents_public` | 公共文档内容 |
+| `documents_private` | 私有文档内容 |
+| `document_permissions` | 公共文档权限（用户-文档-权限） |
+| `trash` | 回收站（软删除记录） |
+
+#### 资源相关
+
+| 表名 | 描述 |
+|------|------|
+| `resources` | 资源（图片、图表配置） |
+| `files` | 上传的文件（Base64 存储） |
+| `document_resources_public` | 公共文档-资源关联 |
+| `document_resources_private` | 私有文档-资源关联 |
+
+#### 数据相关
+
+| 表名 | 描述 |
+|------|------|
+| `future_data` | 期货数据 |
+| `factor_names` | 因子名称 |
+| `factor_values` | 因子值 |
+| `future_metric_name` | 期货指标名称 |
+
+### 表关系图
+
+```
+users
+  ├─→ nodes_user (ownerId)
+  │     └─→ documents_private (documentId)
+  │           └─→ document_resources_private
+  │                 └─→ resources
+  ├─→ document_permissions (userId)
+  └─→ trash (deletedBy)
+
+nodes
+  └─→ documents_public (documentId)
+        ├─→ document_permissions
+        └─→ document_resources_public
+              └─→ resources
+```
+
+---
+
+## 🔐 权限系统
+
+### 权限类型
+
+| 权限 | 描述 |
+|------|------|
+| `edit` | 可以查看和编辑文档 |
+| `view` | 只能查看文档 |
+| `none` | 无权限访问 |
+
+### 权限检查流程
+
 ```typescript
-{
-  title?: string;
-  content?: ContentDelta; // 仅文档节点
+// 1. 检查是否是管理员（admin 拥有所有权限）
+if (session.user.role === 'admin') return 'edit';
+
+// 2. 检查 document_permissions 表
+const permission = await getDocumentPermission(documentId, userId);
+if (permission) return permission.permission; // 'edit' 或 'view'
+
+// 3. 无权限
+return 'none';
+```
+
+### 在代码中使用
+
+```typescript
+import { canEditDocument, canViewDocument, isAdmin } from '@/lib/auth/permissions';
+
+// 检查编辑权限
+if (await canEditDocument(documentId)) {
+  // 允许编辑
+}
+
+// 检查查看权限
+if (await canViewDocument(documentId)) {
+  // 允许查看
+}
+
+// 检查管理员
+if (await isAdmin()) {
+  // 管理员操作
 }
 ```
 
-#### DELETE `/api/nodes/[id]`
-删除节点（级联删除子节点）。
+---
 
-### 文档 API (`/api/documents/[id]`)
+## 🚀 部署指南
 
-#### GET `/api/documents/[id]`
-获取文档内容。
+### 使用 Docker 部署
 
-#### PUT `/api/documents/[id]`
-更新文档内容。
-
-**请求体：**
-```typescript
-{
-  content: ContentDelta;
-}
-```
-
-#### DELETE `/api/documents/[id]`
-删除文档。
-
-## 🧩 组件文档
-
-### RichTextEditor
-
-富文本编辑器组件，基于 Quill。
-
-**使用示例：**
-```typescript
-import RichTextEditor from '@/components/RichTextEditor';
-import type { RichTextEditorHandle } from '@/components/RichTextEditor';
-
-const editorRef = useRef<RichTextEditorHandle>(null);
-
-<RichTextEditor ref={editorRef} />
-
-// 获取内容
-const content = editorRef.current?.getContent();
-
-// 设置内容
-editorRef.current?.setContent(delta);
-```
-
-### SaveNotification
-
-保存通知弹窗组件。
-
-**Props：**
-- `show: boolean` - 是否显示
-- `success: boolean` - 是否成功
-- `message: string` - 消息内容
-- `onClose: () => void` - 关闭回调
-
-**使用示例：**
-```typescript
-import SaveNotification from '@/components/SaveNotification';
-
-<SaveNotification
-  show={showNotification}
-  success={isSuccess}
-  message="保存成功"
-  onClose={() => setShowNotification(false)}
-/>
-```
-
-### ChartConfigDialog
-
-图表配置对话框。
-
-**Props：**
-- `open: boolean`
-- `onClose: () => void`
-- `onInsert: (config) => void`
-- `quillInstance?: Quill`
-- `position?: { x: number; y: number }`
-
-### MultiColumnConfigDialog
-
-多列布局配置对话框。
-
-**Props：**
-- `open: boolean`
-- `onClose: () => void`
-- `onInsert: (config) => void`
-- `quillInstance?: Quill`
-- `position?: { x: number; y: number }`
-
-## 🔧 数据库操作
-
-### 常用命令
+#### 1. 构建镜像
 
 ```bash
-# 生成迁移文件（修改 schema.ts 后）
+docker-compose build
+```
+
+#### 2. 配置环境变量
+
+创建 `.env.production` 文件：
+
+```env
+DATABASE_URL=postgresql://user:password@host:5432/dbname
+AUTH_SECRET=your-production-secret
+AUTH_URL=https://yourdomain.com
+NEXT_PUBLIC_WS_HOST=yourdomain.com
+NEXT_PUBLIC_WS_PORT=443
+```
+
+#### 3. 启动服务
+
+```bash
+docker-compose up -d
+```
+
+#### 4. 执行数据库迁移
+
+```bash
+docker-compose exec app bun run db:migrate
+```
+
+### Nginx 配置
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name yourdomain.com;
+
+    ssl_certificate /etc/letsencrypt/live/yourdomain.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/yourdomain.com/privkey.pem;
+
+    # Next.js 应用
+    location / {
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_cache_bypass $http_upgrade;
+    }
+
+    # WebSocket
+    location /ws {
+        proxy_pass http://localhost:1234;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 86400;
+    }
+}
+```
+
+---
+
+## 📝 常用命令
+
+### 开发命令
+
+```bash
+# 启动开发服务器
+bun run dev
+
+# 启动开发服务器 + WebSocket
+bun run dev:test
+
+# 代码检查
+bun run lint
+
+# 构建生产版本
+bun run build
+
+# 启动生产服务器
+bun run start
+```
+
+### 数据库命令
+
+```bash
+# 生成迁移文件
 bun run db:generate
 
 # 执行迁移
@@ -1103,216 +923,79 @@ bun run db:migrate
 # 可视化数据库
 bun run db:studio
 
-# 初始化示例数据
-bun run db:seed
+# 创建管理员
+bun run db:create-admin
 
-# 测试数据库连接
-bun run db:test
+# 创建测试用户
+bun run db:create-users
+
+# 初始化用户文件夹
+bun run db:init-folders
+
+# 修复孤立文档
+bun run db:fix-orphaned
+
+# 更新搜索文本
+bun run db:update-search-text
 ```
 
-### 节点路径管理
+### 维护命令
 
-节点路径通过 `lib/db/node-utils.ts` 中的工具函数自动管理：
+```bash
+# 清理未使用的文件
+bun run files:cleanup
+```
 
-- `generateNodePath(nodeId)`: 生成节点完整路径
-- `updateNodePath(nodeId)`: 更新节点路径（递归更新子节点）
-- `getMaxSortOrder(parentId)`: 获取最大排序顺序
-
-**注意**：当节点标题或父节点改变时，会自动更新路径。
-
-## 🎨 样式指南
-
-项目使用 Tailwind CSS 4，遵循以下约定：
-
-- **颜色**：
-  - 成功：`green-500`, `green-600`
-  - 错误：`red-500`, `red-600`
-  - 主要操作：`blue-500`, `blue-600`
-  - 次要操作：`gray-500`, `gray-600`
-
-- **间距**：使用 Tailwind 的间距系统（`p-4`, `m-2`, `gap-2` 等）
-
-- **圆角**：`rounded`, `rounded-lg`, `rounded-md`
-
-- **阴影**：`shadow`, `shadow-md`, `shadow-xl`, `shadow-2xl`
+---
 
 ## ❓ 常见问题
 
-### Q: 如何添加新的自定义格式到编辑器？
+### Q: 编辑器加载慢或卡顿？
 
-A: 参考 [扩展富文本编辑器功能](#扩展富文本编辑器功能) 部分，创建新的 Blot 类并注册。
+**A:** 可能的原因和解决方案：
+1. **WebSocket 连接问题**: 检查 `NEXT_PUBLIC_WS_HOST` 和 `NEXT_PUBLIC_WS_PORT` 配置
+2. **大量图表/表格**: 图表和表格会独立请求数据，可以考虑启用数据缓存
+3. **网络问题**: 检查服务器网络连接
 
-### Q: 如何修改节点路径生成逻辑？
+### Q: 图表/表格不显示数据？
 
-A: 修改 `lib/db/node-utils.ts` 中的 `generateNodePath` 函数。
+**A:** 检查：
+1. 数据库中是否有对应的指标数据
+2. API 是否正常响应（查看浏览器控制台）
+3. 日期范围是否正确
 
-### Q: 如何添加新的资源类型？
+### Q: 如何添加新的数据指标？
 
-A: 参考 [添加新的资源类型](#添加新的资源类型) 部分。
+**A:**
+1. 在 `future_metric_name` 表中添加指标
+2. 在 `factor_values` 表中添加对应的数据
+3. 指标会自动出现在图表/表格配置对话框中
 
-### Q: 数据库迁移失败怎么办？
+### Q: 权限不生效？
 
-A: 
-1. 检查数据库连接配置
-2. 查看迁移文件中的 SQL 语句
-3. 手动修复数据库或回滚迁移
-4. 重新生成迁移文件
+**A:** 检查：
+1. 用户是否已登录
+2. `document_permissions` 表中是否有对应记录
+3. 管理员用户拥有所有权限
 
-### Q: 如何调试 API 路由？
+### Q: 数据库迁移失败？
 
-A: 
-1. 查看服务器控制台日志
-2. 使用浏览器开发者工具的 Network 标签
-3. 在 API 路由中添加 `console.log` 调试
+**A:**
+1. 检查 `DATABASE_URL` 配置
+2. 确保数据库用户有足够权限
+3. 查看迁移文件内容是否有语法错误
+4. 如需回滚，手动修改数据库或删除迁移文件后重新生成
 
-### Q: 如何优化性能？
-
-A: 
-1. 使用数据库索引（在 schema.ts 中定义）
-2. 实现分页查询
-3. 使用 React.memo 优化组件渲染
-4. 懒加载大型组件
-
-### Q: 如何部署到生产环境？
-
-A: 参考 [部署指南](#部署指南) 章节，包含完整的部署步骤和配置说明。
-
-### Q: 部署后如何更新代码？
-
-A: 
-1. 在本地开发并提交到 Git
-2. 服务器上执行 `git pull`
-3. 执行数据库迁移（如有）
-4. 重新构建并重启容器：`docker-compose build app && docker-compose up -d app`
-
-### Q: 如何查看生产环境的日志？
-
-A: 
-```bash
-# 应用日志
-docker-compose logs -f app
-
-# Nginx 日志
-sudo tail -f /var/log/nginx/error.log
-```
-
-### Q: SSL 证书如何自动续期？
-
-A: Certbot 会自动创建定时任务，证书到期前会自动续期。可以手动测试：
-```bash
-sudo certbot renew --dry-run
-```
-
-### Q: 如何备份数据库？
-
-A: 
-```bash
-# 导出数据库
-pg_dump -h localhost -U user -d dbname > backup.sql
-
-# 恢复数据库
-psql -h localhost -U user -d dbname < backup.sql
-```
-
-## 📝 开发最佳实践
-
-1. **类型安全**：始终使用 TypeScript 类型，避免使用 `any`
-2. **错误处理**：所有 API 路由都应该有 try-catch 错误处理
-3. **代码复用**：将通用逻辑提取到工具函数中
-4. **组件拆分**：保持组件小而专注，单一职责
-5. **数据库事务**：对于需要原子性的操作，使用数据库事务
-6. **路径管理**：节点路径应该通过工具函数自动管理，不要手动设置
-7. **资源清理**：及时清理未使用的资源，避免数据库膨胀
-
-## 🔄 版本控制
-
-### Git 工作流
-
-- ✅ 使用 Git 进行版本控制
-- ✅ 提交前运行 `bun run lint` 检查代码
-- ✅ 数据库迁移文件应该提交到版本控制（`drizzle/` 目录）
-- ✅ 使用有意义的提交信息（遵循 Conventional Commits）
-- ❌ **不要提交** `.env.local` 或 `.env.production` 文件
-- ❌ **不要提交** `node_modules/` 目录
-- ❌ **不要提交** `.next/` 构建目录
-
-### .gitignore 文件
-
-确保 `.gitignore` 包含：
-
-```
-# 环境变量
-.env.local
-.env.production
-.env*.local
-
-# 依赖
-node_modules/
-
-# 构建输出
-.next/
-out/
-dist/
-
-# 日志
-*.log
-npm-debug.log*
-
-# 数据库
-*.db
-*.sqlite
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
-```
-
-### 分支策略（推荐）
-
-- `main` / `master`: 生产环境分支，始终保持稳定
-- `develop`: 开发分支，用于集成新功能
-- `feature/*`: 功能分支，从 `develop` 创建
-- `hotfix/*`: 紧急修复分支，从 `main` 创建
+---
 
 ## 📚 相关资源
-
-### 技术文档
 
 - [Next.js 文档](https://nextjs.org/docs)
 - [Drizzle ORM 文档](https://orm.drizzle.team/docs/overview)
 - [Quill 文档](https://quilljs.com/docs/)
-- [Tailwind CSS 文档](https://tailwindcss.com/docs)
 - [ECharts 文档](https://echarts.apache.org/zh/index.html)
-
-### 部署相关
-
-- [Docker 文档](https://docs.docker.com/)
-- [Docker Compose 文档](https://docs.docker.com/compose/)
-- [Nginx 文档](https://nginx.org/en/docs/)
-- [Let's Encrypt 文档](https://letsencrypt.org/docs/)
-- [Certbot 文档](https://certbot.eff.org/docs/)
-
-### 项目文档
-
-- [部署架构详解](./DEPLOYMENT_GUIDE.md) - 详细的部署架构说明
-
-## 🤝 贡献指南
-
-1. Fork 项目
-2. 创建功能分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 开启 Pull Request
-
-## 📄 许可证
-
-[添加你的许可证信息]
+- [TanStack Table 文档](https://tanstack.com/table/latest)
+- [YJS 文档](https://docs.yjs.dev/)
 
 ---
 

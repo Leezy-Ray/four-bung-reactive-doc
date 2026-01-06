@@ -110,16 +110,19 @@ export function evaluateFormula(
   rowData?: Record<string, number | null>,
   rowIndex?: number,
   allRowsData?: Array<Record<string, number | null>>,
-  metrics?: Array<{ columnKey: string }>
+  metrics?: Array<{ columnKey: string }>,
+  metricIndices?: number[]  // 新增：实际的列索引
 ): number | null {
   try {
     // 创建作用域
     const scope: Record<string, number> = {};
     
-    // 添加指标变量（metric0, metric1, ...）
+    // 添加指标变量（metric0, metric1, ... 使用实际列索引）
     values.forEach((value, index) => {
       if (value !== null && !isNaN(value)) {
-        scope[`metric${index}`] = value;
+        // 使用实际的列索引作为变量名，而不是迭代索引
+        const actualIndex = metricIndices ? metricIndices[index] : index;
+        scope[`metric${actualIndex}`] = value;
       }
     });
     

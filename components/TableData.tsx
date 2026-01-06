@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect, useRef, memo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   useReactTable,
   getCoreRowModel,
@@ -68,6 +69,8 @@ export default function TableData({
   const [showFormulaDialog, setShowFormulaDialog] = useState(false);
   const [showConfigMenu, setShowConfigMenu] = useState(false); // 配置菜单显示状态
   const [newFormula, setNewFormula] = useState('');
+  const [formulaDialogPosition, setFormulaDialogPosition] = useState({ x: 0, y: 0 }); // 对话框位置
+  const [isMounted, setIsMounted] = useState(false); // 用于 Portal
   const [isFormulaEditing, setIsFormulaEditing] = useState(false); // 是否在编辑公式模式
   const [metricHeaderHeight, setMetricHeaderHeight] = useState<number | null>(null); // 指标列表头高度
   const [metricColumnWidth, setMetricColumnWidth] = useState(70); // 指标列宽度百分比，初始为 70%
@@ -78,6 +81,43 @@ export default function TableData({
   const prevFormulaColumnsStr = useRef<string>('');
   const formulaDialogRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const isFormulaEditingRef = useRef(isFormulaEditing); // 用于在事件处理器中访问最新值
+  const metricSectionRef = useRef<HTMLDivElement>(null); // 数据列容器 ref
+  const formulaSectionRef = useRef<HTMLDivElement>(null); // 公式列容器 ref
+  const isSyncingScroll = useRef(false); // 防止滚动同步循环
+  
+  // 同步 isFormulaEditing 到 ref
+  useEffect(() => {
+    isFormulaEditingRef.current = isFormulaEditing;
+  }, [isFormulaEditing]);
+  
+  // 同步纵向滚动
+  useEffect(() => {
+    const metricSection = metricSectionRef.current;
+    const formulaSection = formulaSectionRef.current;
+    
+    if (!metricSection || !formulaSection) return;
+    
+    const syncScroll = (source: HTMLDivElement, target: HTMLDivElement) => {
+      if (isSyncingScroll.current) return;
+      isSyncingScroll.current = true;
+      target.scrollTop = source.scrollTop;
+      requestAnimationFrame(() => {
+        isSyncingScroll.current = false;
+      });
+    };
+    
+    const handleMetricScroll = () => syncScroll(metricSection, formulaSection);
+    const handleFormulaScroll = () => syncScroll(formulaSection, metricSection);
+    
+    metricSection.addEventListener('scroll', handleMetricScroll);
+    formulaSection.addEventListener('scroll', handleFormulaScroll);
+    
+    return () => {
+      metricSection.removeEventListener('scroll', handleMetricScroll);
+      formulaSection.removeEventListener('scroll', handleFormulaScroll);
+    };
+  }, [localFormulaColumns.length]); // 当公式列存在时重新绑定
 
   // 稳定 formulaColumns 引用
   const formulaColumnsStr = JSON.stringify(localFormulaColumns);
@@ -134,15 +174,17 @@ export default function TableData({
             currentRowData[metric.columnKey] = val !== null && val !== undefined ? parseFloat(String(val)) : null;
           });
           
-          // 计算公式值
+          // 计算公式值（传递 metricIndices 以正确映射变量名）
           const calculatedValue = evaluateFormula(
             parsedFormula, 
             values,
             currentRowData,
             rowIndex,
             allRowsData,
-            metrics
+            metrics,
+            metricIndices  // 新增：传递实际的列索引
           );
+          
           newRow[formulaCol.name] = calculatedValue;
         } catch (err) {
           console.error(`Error calculating formula ${formulaCol.name}:`, err);
@@ -161,20 +203,39 @@ export default function TableData({
     }
   }, [formulaColumns]);
 
+  // 用于 Portal 的 mounted 检查
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
   // 点击外部关闭公式对话框
   useEffect(() => {
     if (!showFormulaDialog) return;
 
     const handleClickOutside = (event: MouseEvent) => {
-      if (formulaDialogRef.current && !formulaDialogRef.current.contains(event.target as Node)) {
-        setShowFormulaDialog(false);
-        // 清空非受控输入框
-        if (formulaNameInputRef.current) {
-          formulaNameInputRef.current.value = '';
-        }
-        setNewFormula('');
-        setIsFormulaEditing(false);
+      const target = event.target as HTMLElement;
+      // 直接检查输入框的值是否以 = 开头（更可靠，避免状态同步问题）
+      const formulaValue = formulaInputRef.current?.value || '';
+      const isInFormulaEditMode = formulaValue.startsWith('=');
+      
+      // 如果点击在对话框内，不关闭
+      if (formulaDialogRef.current && formulaDialogRef.current.contains(target)) {
+        return;
       }
+      
+      // 如果公式以 = 开头（编辑模式），且点击的是表格内部（用于插入引用），不关闭
+      if (isInFormulaEditMode && containerRef.current && containerRef.current.contains(target)) {
+        return;
+      }
+      
+      // 其他情况关闭对话框
+      setShowFormulaDialog(false);
+      // 清空非受控输入框
+      if (formulaNameInputRef.current) {
+        formulaNameInputRef.current.value = '';
+      }
+      setNewFormula('');
+      setIsFormulaEditing(false);
     };
 
     setTimeout(() => {
@@ -184,7 +245,7 @@ export default function TableData({
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [showFormulaDialog]);
+  }, [showFormulaDialog]); // 移除 isFormulaEditing 依赖，因为我们使用 ref
 
   // 在输入框上直接添加原生事件监听器，确保在 Quill 之前处理事件
   // 参考 SearchableMetricSelect 的实现方式
@@ -260,73 +321,31 @@ export default function TableData({
 
   // 定义指标列
   const metricColumns = useMemo<ColumnDef<TableRow>[]>(() => {
-    return metrics.map((metric, index) => {
-      const columnLetter = getColumnLetter(index);
+    return metrics.map((metric) => {
       return {
         accessorKey: metric.columnKey,
         header: metric.name,
         enableSorting: false, // 指标列不可排序
-        cell: ({ getValue, row }) => {
+        cell: ({ getValue }) => {
           const value = getValue() as number | null;
-          const rowIndex = row.index + 1; // 行号从1开始
-          const cellRef = `${columnLetter}${rowIndex}`;
           
           return (
-            <div 
-              style={{ 
-                padding: '8px', 
-                textAlign: 'right',
-                whiteSpace: 'nowrap',
-                cursor: isFormulaEditing ? 'pointer' : 'default',
-                backgroundColor: isFormulaEditing ? '#f0f9ff' : 'transparent',
-                transition: 'background-color 0.2s',
-              }}
-              onClick={(e) => {
-                if (isFormulaEditing && formulaInputRef.current) {
-                  e.stopPropagation();
-                  const input = formulaInputRef.current;
-                  const cursorPos = input.selectionStart || input.value.length;
-                  const newFormula = 
-                    input.value.slice(0, cursorPos) + 
-                    cellRef + 
-                    input.value.slice(cursorPos);
-                  setNewFormula(newFormula);
-                  
-                  // 设置光标位置
-                  setTimeout(() => {
-                    input.focus();
-                    input.setSelectionRange(cursorPos + cellRef.length, cursorPos + cellRef.length);
-                  }, 0);
-                }
-              }}
-              onMouseEnter={(e) => {
-                if (isFormulaEditing) {
-                  e.currentTarget.style.backgroundColor = '#dbeafe';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (isFormulaEditing) {
-                  e.currentTarget.style.backgroundColor = '#f0f9ff';
-                } else {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                }
-              }}
-              title={isFormulaEditing ? `点击插入 ${cellRef}` : cellRef}
-            >
+            <span>
               {value !== null && value !== undefined ? value.toLocaleString('zh-CN', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               }) : '-'}
-            </div>
+            </span>
           );
         },
       };
     });
   }, [metrics, isFormulaEditing]);
 
-  // 定义公式列
+  // 定义公式列（使用索引确保 key 唯一，避免同名公式列导致的问题）
   const formulaColumnDefs = useMemo<ColumnDef<TableRow>[]>(() => {
-    return stableFormulaColumns.map(formulaCol => ({
+    return stableFormulaColumns.map((formulaCol, index) => ({
+      id: `formula_${index}_${formulaCol.name}`, // 使用唯一 id
       accessorKey: formulaCol.name,
       header: formulaCol.name,
       enableSorting: false, // 计算列不可排序
@@ -367,6 +386,32 @@ export default function TableData({
     },
     onSortingChange: setSorting,
   });
+
+  // 处理列头点击（在公式编辑模式下插入列引用）
+  const handleColumnClick = (columnIndex: number) => {
+    if (!isFormulaEditing) return;
+    
+    const columnLetter = getColumnLetter(columnIndex);
+    
+    // 在当前光标位置插入列引用
+    if (formulaInputRef.current) {
+      const input = formulaInputRef.current;
+      const start = input.selectionStart || 0;
+      const end = input.selectionEnd || 0;
+      const currentValue = newFormula;
+      
+      // 在光标位置插入引用
+      const newValue = currentValue.slice(0, start) + columnLetter + currentValue.slice(end);
+      setNewFormula(newValue);
+      
+      // 恢复焦点并设置光标位置到插入内容之后
+      setTimeout(() => {
+        input.focus();
+        const newCursorPos = start + columnLetter.length;
+        input.setSelectionRange(newCursorPos, newCursorPos);
+      }, 0);
+    }
+  };
 
   // 处理添加公式
   const handleAddFormula = () => {
@@ -531,7 +576,16 @@ export default function TableData({
         </button>
         {/* 添加计算列按钮 */}
         <button
-          onClick={() => setShowFormulaDialog(true)}
+          onClick={(e) => {
+            // 计算对话框位置（相对于按钮）
+            const button = e.currentTarget;
+            const rect = button.getBoundingClientRect();
+            setFormulaDialogPosition({
+              x: rect.right - 300, // 对话框宽度约 300px，右对齐
+              y: rect.bottom + 8, // 按钮下方 8px
+            });
+            setShowFormulaDialog(true);
+          }}
           style={{
             padding: '6px 12px',
             fontSize: '12px',
@@ -575,8 +629,8 @@ export default function TableData({
         initialEndDate={endDate}
       />
 
-      {/* 公式配置对话框 */}
-      {showFormulaDialog && (
+      {/* 公式配置对话框 - 使用 Portal 渲染到 body，避免 Quill 干扰 */}
+      {showFormulaDialog && isMounted && createPortal(
         <div
           ref={formulaDialogRef}
           onClick={(e) => e.stopPropagation()}
@@ -585,15 +639,15 @@ export default function TableData({
           onKeyUp={(e) => e.stopPropagation()}
           onKeyPress={(e) => e.stopPropagation()}
           style={{
-            position: 'absolute',
-            top: '40px',
-            right: '8px',
+            position: 'fixed',
+            left: `${formulaDialogPosition.x}px`,
+            top: `${formulaDialogPosition.y}px`,
             backgroundColor: 'white',
             borderRadius: '8px',
             boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
             padding: '16px',
             minWidth: '300px',
-            zIndex: 30,
+            zIndex: 1000,
             border: '1px solid #e5e7eb',
           }}
         >
@@ -635,7 +689,6 @@ export default function TableData({
                 }
               }}
               onBlur={(e) => {
-                const input = e.target as HTMLInputElement;
                 const relatedTarget = e.relatedTarget as HTMLElement;
                 
                 // 检查 relatedTarget 是否是 Quill 编辑器（ql-editor 类）
@@ -686,6 +739,9 @@ export default function TableData({
               onKeyDown={(e) => {
                 // 阻止事件冒泡到 Quill
                 e.stopPropagation();
+                if (e.nativeEvent) {
+                  e.nativeEvent.stopImmediatePropagation();
+                }
                 // ESC 退出编辑模式
                 if (e.key === 'Escape') {
                   setIsFormulaEditing(false);
@@ -694,22 +750,22 @@ export default function TableData({
               onMouseDown={(e) => {
                 // 阻止事件冒泡到 Quill，防止焦点被抢走
                 e.stopPropagation();
+                if (e.nativeEvent) {
+                  e.nativeEvent.stopImmediatePropagation();
+                }
               }}
               onClick={(e) => {
                 // 阻止事件冒泡到 Quill
                 e.stopPropagation();
+                if (e.nativeEvent) {
+                  e.nativeEvent.stopImmediatePropagation();
+                }
               }}
               onFocus={() => {
                 // 如果以 = 开头，进入编辑模式
                 if (newFormula.startsWith('=')) {
                   setIsFormulaEditing(true);
                 }
-              }}
-              onBlur={() => {
-                // 延迟退出编辑模式，允许点击单元格
-                setTimeout(() => {
-                  setIsFormulaEditing(false);
-                }, 200);
               }}
               style={{
                 padding: '6px 8px',
@@ -768,7 +824,8 @@ export default function TableData({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 已添加的公式列列表 */}
@@ -828,8 +885,7 @@ export default function TableData({
         flex: 1,  // 使用 flex: 1 自动填满剩余空间
         minHeight: 0,  // 允许 flex 子元素收缩
         position: 'relative',
-        overflowY: 'auto',
-        overflowX: 'hidden',
+        overflow: 'hidden',  // 不滚动，由子区域各自处理，纵向通过JS同步
       }}>
         {/* 指标列部分 */}
         <MetricTableSection
@@ -838,6 +894,9 @@ export default function TableData({
           getColumnLetter={getColumnLetter}
           onHeaderHeightChange={setMetricHeaderHeight}
           width={`${metricColumnWidth}%`}
+          isFormulaEditing={isFormulaEditing}
+          onColumnClick={handleColumnClick}
+          scrollRef={metricSectionRef}
         />
         {/* 可拖拽分隔线 */}
         {stableFormulaColumns.length > 0 && (
@@ -925,6 +984,7 @@ export default function TableData({
             getColumnLetter={getColumnLetter}
             headerHeight={metricHeaderHeight}
             width={`${100 - metricColumnWidth}%`}
+            scrollRef={formulaSectionRef}
           />
         )}
       </div>
@@ -1031,9 +1091,12 @@ interface MetricTableSectionProps {
   getColumnLetter: (index: number) => string;
   onHeaderHeightChange?: (height: number) => void;
   width?: string;
+  isFormulaEditing?: boolean;
+  onColumnClick?: (columnIndex: number) => void;
+  scrollRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-const MetricTableSection = memo(({ table, metrics, getColumnLetter, onHeaderHeightChange, width = '70%' }: MetricTableSectionProps) => {
+const MetricTableSection = memo(({ table, metrics, getColumnLetter, onHeaderHeightChange, width = '70%', isFormulaEditing, onColumnClick, scrollRef }: MetricTableSectionProps) => {
   const headerRowRef = useRef<HTMLTableRowElement>(null);
 
   // 监听表头高度变化并通知父组件
@@ -1120,17 +1183,20 @@ const MetricTableSection = memo(({ table, metrics, getColumnLetter, onHeaderHeig
               return (
                 <th
                   key={`coord-${metric.columnKey}`}
+                  onClick={() => onColumnClick?.(index)}
                   style={{
                     padding: '8px',
                     textAlign: 'center',
-                    backgroundColor: '#f9fafb',
-                    border: '1px solid #e5e7eb',
-                    fontWeight: 500,
+                    backgroundColor: isFormulaEditing ? '#dbeafe' : '#f9fafb',
+                    border: isFormulaEditing ? '2px solid #3b82f6' : '1px solid #e5e7eb',
+                    fontWeight: isFormulaEditing ? 600 : 500,
                     fontSize: '12px',
-                    color: '#6b7280',
+                    color: isFormulaEditing ? '#1d4ed8' : '#6b7280',
                     position: 'sticky',
                     top: 0,
                     zIndex: 12,
+                    cursor: isFormulaEditing ? 'pointer' : 'default',
+                    transition: 'all 0.15s ease',
                   }}
                 >
                   {columnLetter}
@@ -1242,7 +1308,7 @@ const MetricTableSection = memo(({ table, metrics, getColumnLetter, onHeaderHeig
                 >
                   {row.index + 1}
                 </td>
-                {row.getVisibleCells().map(cell => (
+                {row.getVisibleCells().map((cell) => (
                   <td 
                     key={cell.id}
                     style={{
@@ -1265,11 +1331,11 @@ const MetricTableSection = memo(({ table, metrics, getColumnLetter, onHeaderHeig
 
   return (
     <div 
+      ref={scrollRef}
       data-table-section="metric"
       style={{
         width: width,
-        overflowX: 'auto',
-        overflowY: 'visible',  // 改为 visible，让外层容器处理垂直滚动
+        overflow: 'auto',  // 同时支持横向和纵向滚动
         borderRight: '2px solid #d1d5db',
         flexShrink: 0,
       }}>
@@ -1297,9 +1363,10 @@ interface FormulaTableSectionProps {
   getColumnLetter: (index: number) => string;
   headerHeight?: number | null;
   width?: string;
+  scrollRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-const FormulaTableSection = memo(({ table, formulaColumns, metrics, getColumnLetter, headerHeight, width = '30%' }: FormulaTableSectionProps) => {
+const FormulaTableSection = memo(({ table, formulaColumns, metrics, getColumnLetter, headerHeight, width = '30%', scrollRef }: FormulaTableSectionProps) => {
   const renderTableSection = (
     table: ReturnType<typeof useReactTable<TableRow>>,
     showMetrics: boolean,
@@ -1414,11 +1481,11 @@ const FormulaTableSection = memo(({ table, formulaColumns, metrics, getColumnLet
 
   return (
     <div 
+      ref={scrollRef}
       data-table-section="formula"
       style={{
         width: width,
-        overflowX: 'auto',
-        overflowY: 'visible',  // 改为 visible，让外层容器处理垂直滚动
+        overflow: 'auto',  // 同时支持横向和纵向滚动
         flexShrink: 0,
       }}>
       <table
