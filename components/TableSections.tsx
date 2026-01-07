@@ -8,6 +8,7 @@ import {
   flexRender,
   type ColumnDef,
   type SortingState,
+  type OnChangeFn,
 } from '@tanstack/react-table';
 import type { TableRow, MetricInfo, FormulaColumn } from '@/types/table';
 
@@ -15,7 +16,7 @@ interface MetricTableSectionProps {
   data: TableRow[];
   metrics: MetricInfo[];
   sorting: SortingState;
-  onSortingChange: (sorting: SortingState) => void;
+  onSortingChange: OnChangeFn<SortingState>;
   decimalPlaces: number;
   getColumnLetter: (index: number) => string;
   onHeaderHeightChange?: (height: number) => void;
@@ -308,7 +309,7 @@ interface FormulaTableSectionProps {
   data: TableRow[];
   formulaColumns: FormulaColumn[];
   sorting: SortingState;
-  onSortingChange: (sorting: SortingState) => void;
+  onSortingChange: OnChangeFn<SortingState>;
   decimalPlaces: number;
   metrics: MetricInfo[];
   getColumnLetter: (index: number) => string;

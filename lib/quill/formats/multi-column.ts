@@ -499,18 +499,22 @@ export class MultiColumnBlot extends BlockEmbed {
           
           if (sourceItem) {
             // 更新源 item 的 cellId 和 columnIndex 为目标位置
-            const updatedSourceItem = {
+            const updatedSourceItem: MultiColumnValue['items'][0] = {
               ...sourceItem,
               columnIndex: targetCol,
               cellId: targetCellId,
+              type: sourceItem.type ?? null,
+              data: sourceItem.data ?? null,
             };
             
-            if (targetItemIndex >= 0) {
+            if (targetItemIndex >= 0 && targetItem) {
               // 如果目标位置有内容，交换
-              const updatedTargetItem = {
+              const updatedTargetItem: MultiColumnValue['items'][0] = {
                 ...targetItem,
                 columnIndex: sourceCol,
                 cellId: sourceCellId,
+                type: targetItem.type ?? null,
+                data: targetItem.data ?? null,
               };
               newItems[sourceItemIndex] = updatedTargetItem;
               newItems[targetItemIndex] = updatedSourceItem;
@@ -520,10 +524,12 @@ export class MultiColumnBlot extends BlockEmbed {
             }
           } else if (targetItem) {
             // 如果源位置为空但目标位置有内容，移动目标 item 到源位置
-            const updatedTargetItem = {
+            const updatedTargetItem: MultiColumnValue['items'][0] = {
               ...targetItem,
               columnIndex: sourceCol,
               cellId: sourceCellId,
+              type: targetItem.type ?? null,
+              data: targetItem.data ?? null,
             };
             newItems[targetItemIndex] = updatedTargetItem;
           }
