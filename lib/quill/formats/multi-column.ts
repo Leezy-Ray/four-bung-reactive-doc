@@ -31,6 +31,7 @@ export class MultiColumnBlot extends BlockEmbed {
     
     private reactRoot: Root | null = null;
     private cachedQuillInstance: Quill | null = null; // 缓存 Quill 实例，避免频繁查找
+    private itemsRef: { current: MultiColumnValue['items'] } = { current: [] }; // 使用 ref 存储最新的 items 状态
     
     constructor(scroll: any, domNode: HTMLElement) {
 
@@ -220,8 +221,8 @@ export class MultiColumnBlot extends BlockEmbed {
       
       const value = (this.constructor as typeof MultiColumnBlot).value(domNode);
 
-
-
+      // 更新 ref 存储最新的 items 状态
+      this.itemsRef.current = value.items;
       
       // 获取 Quill 实例：优先使用全局实例（无需 DOM 查找）
       // 根据 Parchment 文档，Blot 的注册只是注册类定义，不会自动挂载
@@ -294,9 +295,51 @@ export class MultiColumnBlot extends BlockEmbed {
         },
         multiColumnDomNode: domNode,
         onConfigUpdate: (newConfig: { columns: number; rows: number; height: string }) => {
-          // 重新计算所有 items 的 cellId，按照新的列数重新分配位置
+          // 从 ref 读取最新的 items 状态
+          const currentItems = [...this.itemsRef.current];
+          
+          // 如果只是扩展行数（列数不变），保留所有现有的 cellId
+          // 只有在列数改变时才重新分配 cellId
+          if (newConfig.columns === value.columns) {
+            // 列数不变，只扩展行数：保留所有现有的 cellId，只更新行数和高度
+            const updatedValue: MultiColumnValue = {
+              columns: value.columns,
+              rows: newConfig.rows,
+              height: newConfig.height,
+              items: currentItems,
+            };
+            
+            // 更新 ref
+            this.itemsRef.current = currentItems;
+            
+            // 更新 DOM 属性
+            const cellHeight = updatedValue.height || '500px';
+            const cellHeightNum = parseInt(cellHeight.replace('px', '')) || 200;
+            const gap = 8;
+            const padding = 16;
+            const rowsCount = updatedValue.rows || 1;
+            const totalHeight = rowsCount * cellHeightNum + (rowsCount - 1) * gap + padding;
+            
+            domNode.setAttribute('data-columns', updatedValue.columns.toString());
+            domNode.setAttribute('data-rows', updatedValue.rows.toString());
+            domNode.setAttribute('data-height', updatedValue.height);
+            domNode.setAttribute('data-items', JSON.stringify(updatedValue.items));
+            domNode.style.height = `${totalHeight}px`;
+            domNode.style.minHeight = `${totalHeight}px`;
+
+            // 重新渲染
+            this.renderLayout();
+
+            // 通知 Quill 内容已更改
+            if (quill && typeof (quill as any).update === 'function') {
+              (quill as any).update('user');
+            }
+            return;
+          }
+          
+          // 列数改变：重新计算所有 items 的 cellId，按照新的列数重新分配位置
           // 首先，收集所有有效的 items（有内容的）
-          const validItems = value.items.filter(item => item.type && item.data);
+          const validItems = currentItems.filter(item => item.type && item.data);
           
           // 按照旧的布局顺序排序 items（基于旧的 cellId 或 columnIndex）
           // 如果 item 有 cellId，解析它；否则使用 columnIndex
@@ -348,6 +391,9 @@ export class MultiColumnBlot extends BlockEmbed {
             };
           });
           
+          // 更新 ref
+          this.itemsRef.current = newItems;
+          
           // 更新配置
           const updatedValue: MultiColumnValue = {
             ...value,
@@ -382,61 +428,51 @@ export class MultiColumnBlot extends BlockEmbed {
           }
         },
         onItemInsert: (cellId: string, type: 'image' | 'chart', data: any) => {
-          // 更新 items（用于在 MultiColumnLayout 中显示）
+          // 从 ref 读取最新的 items 状态（总是最新的）
+          const currentItems = [...this.itemsRef.current];
+          
           // 解析 cellId 为 rowIndex 和 columnIndex
           const [rowIndexStr, columnIndexStr] = cellId.split('-');
           const rowIndex = parseInt(rowIndexStr, 10);
           const columnIndex = parseInt(columnIndexStr, 10);
           
-          const newItems = [...value.items];
-          // 查找是否已存在该 cellId 的 item
-          const existingIndex = newItems.findIndex(item => {
+          // 查找是否已存在该 cellId 的 item（精确匹配 cellId）
+          const existingIndex = currentItems.findIndex(item => {
+            // 优先使用 cellId 精确匹配
             if ((item as any).cellId === cellId) return true;
-            // 兼容旧格式：如果没有 cellId，使用 columnIndex 和 rowIndex 判断
-            if (!(item as any).cellId && item.columnIndex === columnIndex) {
-              // 需要进一步判断是否在同一行（通过 items 的位置推断）
-              // 这里简化处理：如果 columnIndex 匹配，就更新
-              return true;
-            }
             return false;
           });
           
+          // 更新或添加 item
+          const newItem = { columnIndex, cellId, type, data };
           if (existingIndex >= 0) {
-            // 更新现有 item，添加 cellId
-            newItems[existingIndex] = { 
-              columnIndex, 
-              cellId, 
-              type, 
-              data 
-            };
+            // 更新现有 item
+            currentItems[existingIndex] = newItem;
           } else {
             // 添加新 item
-            newItems.push({ columnIndex, cellId, type, data });
+            currentItems.push(newItem);
           }
-
-          // 更新 value
-          const updatedValue: MultiColumnValue = {
-            ...value,
-            items: newItems,
-          };
-
-          // 更新 DOM 属性
-          domNode.setAttribute('data-columns', updatedValue.columns.toString());
-          domNode.setAttribute('data-rows', (updatedValue.rows || 1).toString());
-          domNode.setAttribute('data-height', updatedValue.height);
-          domNode.setAttribute('data-items', JSON.stringify(updatedValue.items));
-
+          
+          // 更新 ref
+          this.itemsRef.current = currentItems;
+          
+          // 更新 DOM
+          domNode.setAttribute('data-items', JSON.stringify(currentItems));
+          
           // 重新渲染
           this.renderLayout();
-
+          
           // 通知 Quill 内容已更改
           if (quill && typeof (quill as any).update === 'function') {
             (quill as any).update('user');
           }
         },
         onItemRemove: (cellId: string) => {
+          // 从 ref 读取最新的 items 状态
+          const currentItems = [...this.itemsRef.current];
+          
           // 移除 item
-          const newItems = value.items.filter(item => {
+          const newItems = currentItems.filter(item => {
             // 优先使用 cellId 匹配
             if ((item as any).cellId === cellId) return false;
             // 兼容旧格式：如果没有 cellId，解析 cellId 并匹配 columnIndex
@@ -444,9 +480,14 @@ export class MultiColumnBlot extends BlockEmbed {
             return true;
           });
 
+          // 更新 ref
+          this.itemsRef.current = newItems;
+          
           // 更新 value
           const updatedValue: MultiColumnValue = {
-            ...value,
+            columns: value.columns,
+            rows: value.rows || 1,
+            height: value.height,
             items: newItems,
           };
 
@@ -462,8 +503,8 @@ export class MultiColumnBlot extends BlockEmbed {
           }
         },
         onItemSwap: (sourceCellId: string, targetCellId: string) => {
-          // 交换两个单元格的内容
-          const newItems = [...value.items];
+          // 从 ref 读取最新的 items 状态
+          const newItems = [...this.itemsRef.current];
           
           // 解析 cellId 获取行列索引
           const [sourceRowStr, sourceColStr] = sourceCellId.split('-');
@@ -534,9 +575,14 @@ export class MultiColumnBlot extends BlockEmbed {
             newItems[targetItemIndex] = updatedTargetItem;
           }
           
+          // 更新 ref
+          this.itemsRef.current = newItems;
+          
           // 更新 value
           const updatedValue: MultiColumnValue = {
-            ...value,
+            columns: value.columns,
+            rows: value.rows || 1,
+            height: value.height,
             items: newItems,
           };
 

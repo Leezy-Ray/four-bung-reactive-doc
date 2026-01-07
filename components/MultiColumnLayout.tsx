@@ -278,7 +278,9 @@ export default function MultiColumnLayout({
     yAxisMin?: number;
     yAxisMax?: number;
   }) => {
-    if (!onItemInsert || !onConfigUpdate) return;
+    if (!onItemInsert || !onConfigUpdate) {
+      return;
+    }
 
     // 解析起始单元格位置
     const [startRowStr, startColStr] = startCellId.split('-');
@@ -312,14 +314,12 @@ export default function MultiColumnLayout({
     // 如果空单元格不够，需要扩展行数
     let currentRows = rows;
     let remainingCount = config.metricIds.length - emptyCellIds.length;
+    let needsExpansion = remainingCount > 0;
     
-    if (remainingCount > 0) {
+    if (needsExpansion) {
       // 计算需要扩展多少行
       const additionalRows = Math.ceil(remainingCount / columns);
       currentRows = rows + additionalRows;
-      
-      // 先更新配置以扩展行数
-      onConfigUpdate({ columns, rows: currentRows, height });
       
       // 继续查找新行的空单元格（基于新的行数）
       const newTotalCells = columns * currentRows;
@@ -331,25 +331,47 @@ export default function MultiColumnLayout({
       }
     }
     
-    // 依次插入多个图表（使用 requestAnimationFrame 确保在下一帧执行，给配置更新时间）
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        config.metricIds.forEach((metricId, index) => {
-          if (index < emptyCellIds.length) {
-            const cellId = emptyCellIds[index];
-            onItemInsert(cellId, 'chart', {
-              metricId,
-              startYear: config.startYear,
-              endYear: config.endYear,
-              yAxisMin: config.yAxisMin,
-              yAxisMax: config.yAxisMax,
-              width: '100%',
-              height: '400px',
-            });
-          }
-        });
+    // 如果不需要扩展行数，直接插入
+    // 如果需要扩展行数，先插入所有图表，然后再扩展行数（避免 cellId 重新分配导致的问题）
+    if (!needsExpansion) {
+      // 直接插入所有图表
+      config.metricIds.forEach((metricId, index) => {
+        if (index < emptyCellIds.length) {
+          const cellId = emptyCellIds[index];
+          onItemInsert(cellId, 'chart', {
+            metricId,
+            startYear: config.startYear,
+            endYear: config.endYear,
+            yAxisMin: config.yAxisMin,
+            yAxisMax: config.yAxisMax,
+            width: '100%',
+            height: '400px',
+          });
+        }
       });
-    });
+    } else {
+      // 需要扩展行数：先插入所有图表，然后再扩展行数
+      // 这样可以避免 onConfigUpdate 重新分配 cellId 时丢失新插入的数据
+      config.metricIds.forEach((metricId, index) => {
+        if (index < emptyCellIds.length) {
+          const cellId = emptyCellIds[index];
+          onItemInsert(cellId, 'chart', {
+            metricId,
+            startYear: config.startYear,
+            endYear: config.endYear,
+            yAxisMin: config.yAxisMin,
+            yAxisMax: config.yAxisMax,
+            width: '100%',
+            height: '400px',
+          });
+        }
+      });
+      
+      // 使用 setTimeout 确保所有 onItemInsert 调用完成后再扩展行数
+      setTimeout(() => {
+        onConfigUpdate({ columns, rows: currentRows, height });
+      }, 100);
+    }
     
     setShowChartConfig(null);
   }, [onItemInsert, onConfigUpdate, columns, rows, height, getCellItem]);
