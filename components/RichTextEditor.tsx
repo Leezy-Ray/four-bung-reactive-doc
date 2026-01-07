@@ -40,7 +40,7 @@ const generateUserColor = (userId: number | string): string => {
  */
 const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
   ({ content }, ref) => {
-    const { documentId, itemId, onSave, readonly } = useEditor();
+    const { documentId, itemId, onSave, onTextChange, readonly } = useEditor();
     const { data: session } = useSession();
     const [yText, setYText] = useState<Y.Text>();
     const [isReady, setIsReady] = useState(false);
@@ -114,7 +114,6 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
     const saveWithKeepalive = useCallback((content: ContentDelta, updateLocalState: boolean = false, suppressErrors: boolean = false) => {
       const currentItemId = documentId || itemId;
       if (!currentItemId) {
-        console.warn('[KEEPALIVE_SAVE] 无法保存：缺少 documentId 或 itemId');
         return false;
       }
 
@@ -144,33 +143,24 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           }
           
           if (response.ok) {
-            console.log('[KEEPALIVE_SAVE] 保存成功', { url });
             // 如果需要在保存成功后更新本地状态，调用 onSave
             if (updateLocalState && onSave) {
               // 异步更新本地状态（不阻塞）
               const saveResult = onSave(content);
               if (saveResult && typeof saveResult.catch === 'function') {
-                saveResult.catch((error: any) => {
-                  console.error('[KEEPALIVE_SAVE] 更新本地状态失败:', error);
+                saveResult.catch(() => {
+                  // 静默处理错误
                 });
               }
             }
-          } else {
-            console.warn('[KEEPALIVE_SAVE] 保存失败，状态码:', response.status);
           }
-        }).catch((error) => {
-          // 如果suppressErrors为true（如从visibilitychange调用），或者在组件卸载时，静默处理错误
-          // 这是因为在页面隐藏/卸载时，fetch失败是浏览器的预期行为
-          if (!suppressErrors && isMountedRef.current) {
-            console.error('[KEEPALIVE_SAVE] 保存异常:', error);
-          }
-          // 否则静默忽略错误，因为在页面隐藏/卸载时fetch失败是预期的
+        }).catch(() => {
+          // 静默处理错误，因为在页面隐藏/卸载时fetch失败是预期的
         });
         
         // 返回 true 表示请求已发送（即使可能还未完成）
         return true;
       } catch (error) {
-        console.error('[KEEPALIVE_SAVE] 保存异常:', error);
         return false;
       }
     }, [documentId, itemId, onSave]);
@@ -287,12 +277,11 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
                       // 内容不同，需要更新编辑器
                       // 注意：这里可能需要通过 YJS 来更新，而不是直接设置 Quill 内容
                       // 因为 YJS 会同步内容，我们只需要确保 YJS 文档是最新的
-                      console.log('[VISIBILITY_CHANGE] 检测到内容变化，已更新本地状态');
                     }
                   }
                 }
               } catch (error) {
-                console.error('[VISIBILITY_CHANGE] 重新加载文档内容失败:', error);
+                // 静默处理错误
               }
             }, 500); // 延迟 500ms，确保保存请求已完成
           }
@@ -339,22 +328,20 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           const oldDoc = ydocRef.current;
           
           
-          // 保存旧文档的内容（如果有）
+          // 保存旧文档的内容（如果有）- 确保保存完成
           if (quillEditorRef.current && onSave && !readonly && oldDoc) {
             try {
-              const oldYText = oldDoc.getText('quill');
               const oldContent = quillEditorRef.current.getContent();
               // 只有在内容不为空时才保存
-              if (oldContent && oldContent.ops && oldContent.ops.length > 0) {
-                const isEmpty = oldContent.ops.every((op: any) => 
-                  !op.insert || (typeof op.insert === 'string' && op.insert.trim() === '')
-                );
-                if (!isEmpty) {
-                  await onSave(oldContent);
-                }
+              if (!isContentEmpty(oldContent)) {
+                // 等待保存完成，确保内容已持久化到数据库
+                await onSave(oldContent);
+                // 额外等待一小段时间，确保数据库写入完成
+                await new Promise(resolve => setTimeout(resolve, 100));
               }
             } catch (error) {
               console.error(`[WEBSOCKET] 保存旧文档内容失败:`, error);
+              // 即使保存失败，也继续清理，但记录错误
             }
           }
           
@@ -510,14 +497,19 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
                 if (quillEditorRef.current && onSave) {
                   const currentContent = quillEditorRef.current.getContent();
                   
-                  hasSavedOnDisconnectRef.current = true;
-                  
-                  // 异步保存，不阻塞断开连接
-                  const saveResult = onSave(currentContent);
-                  if (saveResult && typeof saveResult.catch === 'function') {
-                    saveResult.catch((error: any) => {
-                      console.error('保存失败:', error);
-                    });
+                  // 检查内容是否为空
+                  if (!isContentEmpty(currentContent)) {
+                    hasSavedOnDisconnectRef.current = true;
+                    
+                    // 同步保存，确保内容已持久化到数据库
+                    // 这是最后一个用户，必须确保保存完成
+                    try {
+                      await onSave(currentContent);
+                      // 额外等待一小段时间，确保数据库写入完成
+                      await new Promise(resolve => setTimeout(resolve, 100));
+                    } catch (error) {
+                      console.error('最后一个用户断开时保存失败:', error);
+                    }
                   }
                 }
               } catch (error) {
@@ -531,12 +523,12 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
         const handleStatus = (event: { status: string }) => {
   
           if (event.status === 'connected') {
-      
             setIsReady(true);
+            // 连接成功时，确保内容已从数据库加载
+            // 如果WebSocket服务器是空的，使用数据库中的内容
           } else if (event.status === 'disconnected') {
-
             setIsReady(false);
-            // 断开连接时尝试保存
+            // 断开连接时尝试保存（确保内容不丢失）
             handleDisconnect();
           }
         };
@@ -556,6 +548,25 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           if (providerRef.current && !(providerRef.current as any)._isCleaningUp) {
             console.error('WebSocket connection error:', error);
             setIsReady(false);
+            
+            // 如果WebSocket连接失败，确保内容已保存到数据库
+            // 这样即使WebSocket服务器不可用，内容也不会丢失
+            if (quillEditorRef.current && onSave && !readonly && !hasSavedOnDisconnectRef.current) {
+              try {
+                const currentContent = quillEditorRef.current.getContent();
+                if (!isContentEmpty(currentContent)) {
+                  // 异步保存，不阻塞错误处理
+                  const saveResult = onSave(currentContent);
+                  if (saveResult && typeof saveResult.catch === 'function') {
+                    saveResult.catch((saveError: any) => {
+                      console.error('[WEBSOCKET] 连接失败时保存内容失败:', saveError);
+                    });
+                  }
+                }
+              } catch (saveError) {
+                console.error('[WEBSOCKET] 连接失败时获取内容失败:', saveError);
+              }
+            }
           }
         };
 
@@ -675,15 +686,14 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
               if (otherUsers.length === 0 && !hasSavedOnDisconnectRef.current) {
                 try {
                   const currentContent = quillEditorRef.current.getContent();
-                  hasSavedOnDisconnectRef.current = true;
                   
-                  // 使用 navigator.sendBeacon 或 fetch 进行保存（不阻塞卸载）
-                  // 由于 onSave 是异步的，我们直接调用
-                  const saveResult = onSave(currentContent);
-                  if (saveResult && typeof saveResult.catch === 'function') {
-                    saveResult.catch((error: any) => {
-                      console.error('自动保存失败（组件卸载时）:', error);
-                    });
+                  // 检查内容是否为空
+                  if (!isContentEmpty(currentContent)) {
+                    hasSavedOnDisconnectRef.current = true;
+                    
+                    // 使用 fetch with keepalive 进行保存（最可靠的方式）
+                    // 这是最后一个用户，必须确保保存完成
+                    saveWithKeepalive(currentContent, false, true);
                   }
                 } catch (error) {
                   console.error('获取内容失败（组件卸载时）:', error);
@@ -820,19 +830,28 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
           const timestamp = new Date().toISOString();
           const logPrefix = `[SAVE_AND_DISCONNECT] [${timestamp}]`;
           
-          // 1. 先保存当前内容到数据库
+          // 1. 先保存当前内容到数据库（确保保存完成）
           if (quillEditorRef.current && onSave && !readonly) {
             try {
               const currentContent = quillEditorRef.current.getContent();
               
-              // 标记已经保存，防止 handleDisconnect 重复保存
-              hasSavedOnDisconnectRef.current = true;
-              
-              await onSave(currentContent);
+              // 检查内容是否为空
+              if (!isContentEmpty(currentContent)) {
+                // 标记已经保存，防止 handleDisconnect 重复保存
+                hasSavedOnDisconnectRef.current = true;
+                
+                // 等待保存完成，确保内容已持久化到数据库
+                await onSave(currentContent);
+                
+                // 额外等待一小段时间，确保数据库写入完成
+                await new Promise(resolve => setTimeout(resolve, 100));
+              }
             } catch (error) {
-              console.error('保存内容失败:', error);
+              console.error(`${logPrefix} 保存内容失败:`, error);
               // 如果保存失败，重置标记，允许 handleDisconnect 重试
               hasSavedOnDisconnectRef.current = false;
+              // 抛出错误，让调用者知道保存失败
+              throw error;
             }
           }
           
@@ -902,7 +921,7 @@ const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorProps>(
       quillEditorRef.current = instance;
     };
 
-    return <QuillEditor ref={handleQuillEditorRef} yText={yText} provider={providerRef.current!} initialContent={content} readonly={readonly || false} />;
+    return <QuillEditor ref={handleQuillEditorRef} yText={yText} provider={providerRef.current!} initialContent={content} readonly={readonly || false} documentId={documentId} onTextChange={onTextChange} />;
   }
 );
 

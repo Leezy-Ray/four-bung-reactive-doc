@@ -15,6 +15,7 @@ interface MultiColumnLayoutProps {
   editable?: boolean;
   onItemInsert: (cellId: string, type: 'image' | 'chart', data: any) => void;
   onItemRemove: (cellId: string) => void;
+  onItemSwap?: (sourceCellId: string, targetCellId: string) => void;
   onConfigUpdate?: (config: { columns: number; rows: number; height: string }) => void;
   onEditConfig?: (config: { columns: number; rows: number; height: string }) => void;
   onRemove?: () => void;
@@ -38,6 +39,7 @@ export default function MultiColumnLayout({
   editable = false,
   onItemInsert,
   onItemRemove,
+  onItemSwap,
   onConfigUpdate,
   onEditConfig,
   onRemove,
@@ -71,6 +73,23 @@ export default function MultiColumnLayout({
     startY: number;
     originalIndex: number;
     multiColumnValue: MultiColumnValue;
+  } | null>(null);
+  // 图表拖拽交换相关状态
+  const [isChartDragging, setIsChartDragging] = useState(false);
+  const [draggedChartCellId, setDraggedChartCellId] = useState<string | null>(null);
+  const [dragOverCellId, setDragOverCellId] = useState<string | null>(null);
+  const [dragPreview, setDragPreview] = useState<{
+    x: number;
+    y: number;
+    item: MultiColumnValue['items'][0] | null;
+    width: number;
+    height: number;
+  } | null>(null);
+  const chartDragStartRef = useRef<{
+    cellId: string;
+    startX: number;
+    startY: number;
+    originalElement: HTMLElement | null;
   } | null>(null);
 
   // 计算每列的宽度和每行的高度
@@ -159,11 +178,26 @@ export default function MultiColumnLayout({
 
   // 获取单元格中的 item（兼容旧格式）
   const getCellItem = useCallback((cellIndex: number, cellId: string) => {
+    // 优先使用新格式：使用 cellId 精确匹配
+    const itemByCellId = items.find(item => (item as any).cellId === cellId);
+    if (itemByCellId) {
+      return itemByCellId;
+    }
+    
+    // 兼容旧数据格式：如果没有 cellId，尝试通过 cellIndex 和 columnIndex 匹配
+    // 解析 cellId 获取行列信息
+    const [rowIndexStr, columnIndexStr] = cellId.split('-');
+    const targetRowIndex = parseInt(rowIndexStr, 10);
+    const targetColumnIndex = parseInt(columnIndexStr, 10);
+    
+    // 查找匹配的 item（旧格式只有 columnIndex，需要推断行）
+    // 由于旧格式不够精确，这里只作为后备方案
     return items.find(item => {
-      // 兼容旧数据格式（只有 columnIndex）
-      if (item.columnIndex === cellIndex) return true;
-      // 新格式：使用 cellId
-      if ((item as any).cellId === cellId) return true;
+      if (!(item as any).cellId && item.columnIndex === targetColumnIndex) {
+        // 如果只有一个匹配项，直接返回
+        // 如果有多个，优先返回第一个（不够精确，但作为后备方案）
+        return true;
+      }
       return false;
     });
   }, [items]);
@@ -220,7 +254,7 @@ export default function MultiColumnLayout({
     setShowInsertMenu(null);
   }, []);
   
-  // 处理图表配置确认
+  // 处理图表配置确认（单选）
   const handleChartConfigConfirm = useCallback((cellId: string, chartConfig: {
     metricId: number;
     startYear: string;
@@ -235,6 +269,90 @@ export default function MultiColumnLayout({
     });
     setShowChartConfig(null);
   }, [onItemInsert]);
+
+  // 处理多图表插入
+  const handleChartConfigConfirmMultiple = useCallback((startCellId: string, config: {
+    metricIds: number[];
+    startYear: string;
+    endYear: string;
+    yAxisMin?: number;
+    yAxisMax?: number;
+  }) => {
+    if (!onItemInsert || !onConfigUpdate) return;
+
+    // 解析起始单元格位置
+    const [startRowStr, startColStr] = startCellId.split('-');
+    const startRow = parseInt(startRowStr, 10);
+    const startCol = parseInt(startColStr, 10);
+    
+    // 计算起始单元格的索引
+    const startCellIndex = startRow * columns + startCol;
+    
+    // 找到所有空单元格的位置（从起始位置开始）
+    const emptyCellIds: string[] = [];
+    const totalCells = columns * rows;
+    
+    // 从起始位置开始查找空单元格
+    for (let i = startCellIndex; i < totalCells; i++) {
+      const rowIndex = Math.floor(i / columns);
+      const colIndex = i % columns;
+      const cellId = `${rowIndex}-${colIndex}`;
+      
+      // 检查该单元格是否为空
+      const item = getCellItem(i, cellId);
+      if (!item || !item.type) {
+        emptyCellIds.push(cellId);
+        // 如果已经找到足够的空单元格，停止查找
+        if (emptyCellIds.length >= config.metricIds.length) {
+          break;
+        }
+      }
+    }
+    
+    // 如果空单元格不够，需要扩展行数
+    let currentRows = rows;
+    let remainingCount = config.metricIds.length - emptyCellIds.length;
+    
+    if (remainingCount > 0) {
+      // 计算需要扩展多少行
+      const additionalRows = Math.ceil(remainingCount / columns);
+      currentRows = rows + additionalRows;
+      
+      // 先更新配置以扩展行数
+      onConfigUpdate({ columns, rows: currentRows, height });
+      
+      // 继续查找新行的空单元格（基于新的行数）
+      const newTotalCells = columns * currentRows;
+      for (let i = totalCells; i < newTotalCells && emptyCellIds.length < config.metricIds.length; i++) {
+        const rowIndex = Math.floor(i / columns);
+        const colIndex = i % columns;
+        const cellId = `${rowIndex}-${colIndex}`;
+        emptyCellIds.push(cellId);
+      }
+    }
+    
+    // 依次插入多个图表（使用 requestAnimationFrame 确保在下一帧执行，给配置更新时间）
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        config.metricIds.forEach((metricId, index) => {
+          if (index < emptyCellIds.length) {
+            const cellId = emptyCellIds[index];
+            onItemInsert(cellId, 'chart', {
+              metricId,
+              startYear: config.startYear,
+              endYear: config.endYear,
+              yAxisMin: config.yAxisMin,
+              yAxisMax: config.yAxisMax,
+              width: '100%',
+              height: '400px',
+            });
+          }
+        });
+      });
+    });
+    
+    setShowChartConfig(null);
+  }, [onItemInsert, onConfigUpdate, columns, rows, height, getCellItem]);
 
   // 处理删除
   const handleRemove = useCallback((cellId: string, e: React.MouseEvent) => {
@@ -511,6 +629,135 @@ export default function MultiColumnLayout({
     }
   }, []);
 
+  // 根据鼠标位置获取目标单元格 ID
+  const getCellIdFromPosition = useCallback((x: number, y: number): string | null => {
+    if (!containerRef.current) return null;
+    
+    const containerRect = containerRef.current.getBoundingClientRect();
+    const relativeX = x - containerRect.left;
+    const relativeY = y - containerRect.top;
+    
+    // 计算单元格尺寸（与 CSS 保持一致）
+    const gap = 8;
+    const padding = 12;
+    
+    // 如果鼠标在容器外部，返回 null
+    if (relativeX < padding || relativeY < padding || 
+        relativeX > containerRect.width - padding || 
+        relativeY > containerRect.height - padding) {
+      return null;
+    }
+    
+    const containerWidth = containerRect.width - padding * 2;
+    const containerHeight = containerRect.height - padding * 2;
+    const cellWidth = (containerWidth - gap * (columns - 1)) / columns;
+    const cellHeight = (containerHeight - gap * (rows - 1)) / rows;
+    
+    // 计算列索引（考虑 gap）
+    let columnIndex = Math.floor((relativeX - padding) / (cellWidth + gap));
+    // 如果鼠标在单元格的 gap 区域，需要调整
+    const cellX = (relativeX - padding) % (cellWidth + gap);
+    if (cellX > cellWidth) {
+      return null; // 在 gap 区域
+    }
+    
+    // 计算行索引（考虑 gap）
+    let rowIndex = Math.floor((relativeY - padding) / (cellHeight + gap));
+    // 如果鼠标在单元格的 gap 区域，需要调整
+    const cellY = (relativeY - padding) % (cellHeight + gap);
+    if (cellY > cellHeight) {
+      return null; // 在 gap 区域
+    }
+    
+    // 验证索引是否有效
+    if (columnIndex >= 0 && columnIndex < columns && rowIndex >= 0 && rowIndex < rows) {
+      return `${rowIndex}-${columnIndex}`;
+    }
+    
+    return null;
+  }, [columns, rows]);
+
+  // 处理图表拖拽开始
+  const handleChartDragStart = useCallback((cellId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    if (!editable || !onItemSwap) return;
+    
+    // 获取被拖拽的元素
+    const target = e.currentTarget as HTMLElement;
+    const cellElement = target.closest('[data-cell-container]') as HTMLElement;
+    if (!cellElement) return;
+    
+    // 获取原始元素的位置和尺寸
+    const rect = cellElement.getBoundingClientRect();
+    
+    // 获取被拖拽的 item
+    const item = items.find(item => {
+      if ((item as any).cellId === cellId) return true;
+      const [rowIndexStr, columnIndexStr] = cellId.split('-');
+      const columnIndex = parseInt(columnIndexStr, 10);
+      if (item.columnIndex === columnIndex) return true;
+      return false;
+    });
+    
+    if (!item) return;
+    
+    chartDragStartRef.current = {
+      cellId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originalElement: cellElement,
+    };
+    
+    // 创建拖拽预览
+    setDragPreview({
+      x: e.clientX,
+      y: e.clientY,
+      item,
+      width: rect.width,
+      height: rect.height,
+    });
+    
+    setIsChartDragging(true);
+    setDraggedChartCellId(cellId);
+    
+    // 添加全局鼠标移动和释放事件监听器
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      // 更新预览位置（跟随鼠标，但稍微偏移以避免遮挡）
+      setDragPreview(prev => prev ? {
+        ...prev,
+        x: moveEvent.clientX - 20,
+        y: moveEvent.clientY - 20,
+      } : null);
+      
+      const targetCellId = getCellIdFromPosition(moveEvent.clientX, moveEvent.clientY);
+      setDragOverCellId(targetCellId);
+    };
+    
+    const handleMouseUp = (upEvent: MouseEvent) => {
+      const targetCellId = getCellIdFromPosition(upEvent.clientX, upEvent.clientY);
+      
+      // 如果拖拽到了有效的目标单元格，且不是同一个单元格，则交换
+      if (targetCellId && targetCellId !== cellId && onItemSwap) {
+        onItemSwap(cellId, targetCellId);
+      }
+      
+      // 清理状态
+      setIsChartDragging(false);
+      setDraggedChartCellId(null);
+      setDragOverCellId(null);
+      setDragPreview(null);
+      chartDragStartRef.current = null;
+      
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+    
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+  }, [editable, onItemSwap, getCellIdFromPosition, items]);
+
   // 处理拖拽开始
   const handleDragStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -647,9 +894,9 @@ export default function MultiColumnLayout({
         <ChartConfigDialog
           open={true}
           onClose={() => setShowChartConfig(null)}
-          onInsert={(chartConfig) => {
+          onInsertMultiple={(config) => {
             if (showChartConfig !== null) {
-              handleChartConfigConfirm(showChartConfig, chartConfig);
+              handleChartConfigConfirmMultiple(showChartConfig, config);
             }
           }}
           position={chartConfigPosition}
@@ -898,6 +1145,10 @@ export default function MultiColumnLayout({
                 backgroundColor: isEmpty ? '#f9fafb' : '#ffffff',
                 overflow: 'hidden',
                 transition: 'border-color 0.2s, background-color 0.2s',
+                ...(isChartDragging && dragOverCellId === cellId && {
+                  border: '2px solid #3b82f6',
+                  backgroundColor: '#eff6ff',
+                }),
               }}
           >
             {isEmpty ? (
@@ -1004,7 +1255,23 @@ export default function MultiColumnLayout({
                 }}
               >
                 {item.type === 'image' && (
-                  <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+                  <div 
+                    onMouseDown={(e) => {
+                      // 如果点击的不是删除按钮，则开始拖拽
+                      const target = e.target as HTMLElement;
+                      if (!target.closest('.cell-delete-button')) {
+                        handleChartDragStart(cellId, e);
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      position: 'relative',
+                      cursor: editable && onItemSwap ? (isChartDragging && draggedChartCellId === cellId ? 'grabbing' : 'grab') : 'default',
+                      opacity: isChartDragging && draggedChartCellId === cellId ? 0.3 : 1,
+                      transition: isChartDragging && draggedChartCellId === cellId ? 'none' : 'opacity 0.2s',
+                    }}
+                  >
                     <img
                       src={item.data.src}
                       alt={item.data.alt || ''}
@@ -1013,6 +1280,7 @@ export default function MultiColumnLayout({
                         height: '100%',
                         objectFit: 'contain',
                         borderRadius: '4px',
+                        pointerEvents: 'none', // 防止图片本身阻止拖拽
                       }}
                     />
                     {editable && (
@@ -1035,6 +1303,7 @@ export default function MultiColumnLayout({
                           alignItems: 'center',
                           justifyContent: 'center',
                           transition: 'opacity 0.2s',
+                          zIndex: 10,
                         }}
                       >
                         ×
@@ -1052,6 +1321,13 @@ export default function MultiColumnLayout({
                         chartRefs.current.delete(cellId);
                       }
                     }}
+                    onMouseDown={(e) => {
+                      // 如果点击的不是删除按钮，则开始拖拽
+                      const target = e.target as HTMLElement;
+                      if (!target.closest('.cell-delete-button')) {
+                        handleChartDragStart(cellId, e);
+                      }
+                    }}
                     style={{ 
                       width: '100%', 
                       height: '100%', 
@@ -1059,14 +1335,17 @@ export default function MultiColumnLayout({
                       overflow: 'hidden',
                       display: 'flex',
                       flexDirection: 'column',
+                      cursor: editable && onItemSwap ? (isChartDragging && draggedChartCellId === cellId ? 'grabbing' : 'grab') : 'default',
+                      opacity: isChartDragging && draggedChartCellId === cellId ? 0.3 : 1,
+                      transition: isChartDragging && draggedChartCellId === cellId ? 'none' : 'opacity 0.2s',
                     }}
                   >
                     <div style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
                       <ChartDataComponent
                         key={`chart-${cellId}-${item.data.metricId}`}
-                        metricId={item.data.metricId || 0}
-                        startYear={item.data.startYear}
-                        endYear={item.data.endYear}
+                        metricId={item.data.metricId ? Number(item.data.metricId) : 0}
+                        startYear={item.data.startYear || '2021'}
+                        endYear={item.data.endYear || '2025'}
                         yAxisMin={item.data.yAxisMin}
                         yAxisMax={item.data.yAxisMax}
                         height={height} // 传递单元格高度，让图表适应单元格高度
@@ -1182,6 +1461,91 @@ export default function MultiColumnLayout({
         }}
         onCancel={() => setShowDeleteConfirm(false)}
       />
+
+      {/* 拖拽预览元素 */}
+      {isChartDragging && dragPreview && dragPreview.item && (
+        <div
+          style={{
+            position: 'fixed',
+            left: `${dragPreview.x}px`,
+            top: `${dragPreview.y}px`,
+            width: `${Math.min(dragPreview.width * 0.8, 250)}px`,
+            height: `${Math.min(dragPreview.height * 0.8, 250)}px`,
+            pointerEvents: 'none',
+            zIndex: 10000,
+            opacity: 0.9,
+            transform: 'rotate(3deg) scale(0.95)',
+            transition: 'transform 0.1s ease-out',
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(59, 130, 246, 0.2)',
+            borderRadius: '8px',
+            overflow: 'hidden',
+            backgroundColor: '#fff',
+            border: '2px solid #3b82f6',
+            backdropFilter: 'blur(4px)',
+          }}
+        >
+          {dragPreview.item.type === 'image' && (
+            <img
+              src={dragPreview.item.data.src}
+              alt={dragPreview.item.data.alt || ''}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                display: 'block',
+              }}
+              draggable={false}
+            />
+          )}
+          {dragPreview.item.type === 'chart' && (
+            <div
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: 'linear-gradient(135deg, #f9fafb 0%, #f3f4f6 100%)',
+                background: '#f9fafb',
+                padding: '12px',
+                position: 'relative',
+              }}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  background: 'repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(59, 130, 246, 0.05) 10px, rgba(59, 130, 246, 0.05) 20px)',
+                }}
+              />
+              <div style={{ 
+                textAlign: 'center', 
+                color: '#3b82f6', 
+                fontSize: '14px',
+                fontWeight: 500,
+                zIndex: 1,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '8px',
+              }}>
+                <div style={{ 
+                  fontSize: '32px',
+                  lineHeight: '1',
+                }}>📊</div>
+                <div style={{ 
+                  fontSize: '12px',
+                  color: '#6b7280',
+                }}>图表</div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

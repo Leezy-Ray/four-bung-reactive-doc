@@ -63,7 +63,6 @@ export function useItemContentLoader({
             const documentId: number = result.data.id;
             
 
-
             // 更新节点内容
             const updatedItem: TocItem = {
               ...item,
@@ -146,8 +145,6 @@ export function useItemContentLoader({
             // getNodeById 已经返回了包含 document 的数据，直接使用
             const content: ContentDelta | null = result.data.document?.content || null;
             const documentId: number | undefined = result.data.documentId || result.data.document?.id;
-            
-
 
             // 更新节点内容
             const updatedItem: TocItem = {

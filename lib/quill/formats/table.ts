@@ -13,6 +13,7 @@ export type TableBlotValue = {
   metricIds: number[];
   startDate: string;
   endDate: string;
+  decimalPlaces?: number;
   formulaColumns?: Array<{ name: string; formula: string }>;
   height?: string;
 };
@@ -52,6 +53,7 @@ export class TableBlot extends BlockEmbed {
     node.setAttribute('data-table-metric-ids', JSON.stringify(value.metricIds || []));
     node.setAttribute('data-table-start-date', value.startDate || '');
     node.setAttribute('data-table-end-date', value.endDate || '');
+    node.setAttribute('data-table-decimal-places', String(value.decimalPlaces ?? 2));
     node.setAttribute('data-table-formula-columns', JSON.stringify(value.formulaColumns || []));
     node.setAttribute('data-table-height', tableHeight);
     node.classList.add(this.className);
@@ -74,6 +76,7 @@ export class TableBlot extends BlockEmbed {
   static value(node: HTMLElement): TableBlotValue {
     const metricIdsStr = node.getAttribute('data-table-metric-ids') || '[]';
     const formulaColumnsStr = node.getAttribute('data-table-formula-columns') || '[]';
+    const decimalPlacesStr = node.getAttribute('data-table-decimal-places');
     
     let metricIds: number[] = [];
     let formulaColumns: Array<{ name: string; formula: string }> = [];
@@ -94,6 +97,7 @@ export class TableBlot extends BlockEmbed {
       metricIds,
       startDate: node.getAttribute('data-table-start-date') || '',
       endDate: node.getAttribute('data-table-end-date') || '',
+      decimalPlaces: decimalPlacesStr ? parseInt(decimalPlacesStr, 10) : 2,
       formulaColumns: formulaColumns.length > 0 ? formulaColumns : undefined,
       height: node.getAttribute('data-table-height') || '400px',
     };
@@ -276,6 +280,7 @@ export class TableBlot extends BlockEmbed {
       metricIds: value.metricIds,
       startDate: value.startDate,
       endDate: value.endDate,
+      decimalPlaces: value.decimalPlaces ?? 2,
       formulaColumns: formulaCols,
       height: finalHeight,
       tableDomNode: domNode,
@@ -295,6 +300,7 @@ export class TableBlot extends BlockEmbed {
         domNode.setAttribute('data-table-metric-ids', JSON.stringify(config.metricIds));
         domNode.setAttribute('data-table-start-date', config.startDate);
         domNode.setAttribute('data-table-end-date', config.endDate);
+        domNode.setAttribute('data-table-decimal-places', String(config.decimalPlaces ?? 2));
         if (config.formulaColumns) {
           domNode.setAttribute('data-table-formula-columns', JSON.stringify(config.formulaColumns));
         } else {

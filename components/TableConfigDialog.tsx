@@ -16,6 +16,7 @@ interface TableConfigDialogProps {
     metricIds: number[];
     startDate: string;
     endDate: string;
+    decimalPlaces: number;
   }) => void;
   position?: { x: number; y: number };
   quillInstance?: any;
@@ -25,6 +26,7 @@ interface TableConfigDialogProps {
   initialMetricIds?: number[];
   initialStartDate?: string;
   initialEndDate?: string;
+  initialDecimalPlaces?: number;
 }
 
 type DateRangePreset = 'week' | 'month' | 'custom';
@@ -40,6 +42,7 @@ export default function TableConfigDialog({
   initialMetricIds = [],
   initialStartDate = '',
   initialEndDate = '',
+  initialDecimalPlaces = 2,
 }: TableConfigDialogProps) {
   const [metrics, setMetrics] = useState<Array<{ id: number; metric_name: string }>>([]);
   const [config, setConfig] = useState({
@@ -48,6 +51,7 @@ export default function TableConfigDialog({
     startDate: '',
     endDate: '',
     dateRange: null as [Dayjs, Dayjs] | null,
+    decimalPlaces: 2,
   });
   const dialogRef = useRef<HTMLDivElement>(null);
   const [dialogPosition, setDialogPosition] = useState({ x: 0, y: 0 });
@@ -68,17 +72,20 @@ export default function TableConfigDialog({
         .catch(err => console.error('Failed to fetch metrics:', err));
       
       // 编辑模式：初始化已有配置
-      if (editMode && initialMetricIds.length > 0) {
+      if (editMode) {
         const startDateDayjs = initialStartDate ? dayjs(initialStartDate) : null;
         const endDateDayjs = initialEndDate ? dayjs(initialEndDate) : null;
         
-        setConfig({
-          metricIds: initialMetricIds.map(id => id.toString()),
-          dateRangePreset: 'custom', // 编辑模式默认使用自定义日期
-          startDate: initialStartDate,
-          endDate: initialEndDate,
-          dateRange: startDateDayjs && endDateDayjs ? [startDateDayjs, endDateDayjs] : null,
-        });
+        setConfig(prev => ({
+          ...prev,
+          metricIds: initialMetricIds.length > 0 ? initialMetricIds.map(id => id.toString()) : prev.metricIds,
+          // 如果提供了初始日期，使用自定义预设；否则保持当前预设
+          dateRangePreset: (initialStartDate && initialEndDate) ? 'custom' : prev.dateRangePreset,
+          startDate: initialStartDate || prev.startDate,
+          endDate: initialEndDate || prev.endDate,
+          dateRange: startDateDayjs && endDateDayjs ? [startDateDayjs, endDateDayjs] : prev.dateRange,
+          decimalPlaces: initialDecimalPlaces ?? prev.decimalPlaces,
+        }));
       }
     } else {
       // 关闭时重置状态
@@ -88,10 +95,11 @@ export default function TableConfigDialog({
         startDate: '',
         endDate: '',
         dateRange: null,
+        decimalPlaces: 2,
       });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editMode, initialMetricIdsStr, initialStartDate, initialEndDate]);
+  }, [open, editMode, initialMetricIdsStr, initialStartDate, initialEndDate, initialDecimalPlaces]);
 
   // 计算对话框位置
   useEffect(() => {
@@ -125,8 +133,13 @@ export default function TableConfigDialog({
     }
   }, [open, quillInstance, position, centerMode]);
 
-  // 初始化日期范围
+  // 初始化日期范围（仅在非编辑模式或编辑模式但未提供初始日期时）
   useEffect(() => {
+    // 编辑模式下，如果已有初始日期，则跳过自动初始化
+    if (editMode && initialStartDate && initialEndDate && initialStartDate.trim() && initialEndDate.trim()) {
+      return;
+    }
+    
     if (open && config.dateRangePreset !== 'custom') {
       const today = dayjs();
       let startDate: Dayjs;
@@ -149,7 +162,7 @@ export default function TableConfigDialog({
         dateRange: [startDate, today],
       }));
     }
-  }, [open, config.dateRangePreset]);
+  }, [open, config.dateRangePreset, editMode, initialStartDate, initialEndDate]);
 
   // 点击外部关闭
   useEffect(() => {
@@ -173,24 +186,8 @@ export default function TableConfigDialog({
         return;
       }
 
-      // 检查是否点击了 Ant Design 的日期选择器相关元素
-      if (target.closest?.('.ant-picker') || 
-          target.closest?.('.ant-picker-dropdown') ||
-          target.closest?.('.ant-picker-panel') ||
-          target.closest?.('.ant-picker-cell') ||
-          target.closest?.('.ant-picker-header') ||
-          target.closest?.('.ant-picker-body') ||
-          target.closest?.('.ant-picker-content') ||
-          target.closest?.('.ant-picker-footer') ||
-          target.closest?.('.ant-picker-input') ||
-          target.closest?.('.ant-picker-range') ||
-          target.closest?.('.ant-picker-active-bar') ||
-          target.closest?.('.ant-picker-suffix') ||
-          target.closest?.('.ant-picker-clear')) {
-        return;
-      }
-
-      // 检查所有 Ant Design 的下拉弹出层是否可见
+      // 检查所有 Ant Design 的日期选择器下拉弹出层是否可见
+      // 由于日期选择器下拉菜单也通过 Portal 渲染，需要单独检查
       const allDropdowns = document.querySelectorAll('.ant-picker-dropdown');
       for (const dropdown of allDropdowns) {
         const style = window.getComputedStyle(dropdown);
@@ -199,7 +196,10 @@ export default function TableConfigDialog({
         const isVisibilityHidden = style.visibility === 'hidden';
         
         if (!hasHiddenClass && !isDisplayNone && !isVisibilityHidden) {
-          return;
+          // 如果点击在下拉菜单内，不关闭对话框
+          if (dropdown.contains(target)) {
+            return;
+          }
         }
       }
 
@@ -250,6 +250,7 @@ export default function TableConfigDialog({
       metricIds,
       startDate: config.startDate,
       endDate: config.endDate,
+      decimalPlaces: config.decimalPlaces,
     });
     onClose();
   };
@@ -385,6 +386,43 @@ export default function TableConfigDialog({
               />
             </div>
           )}
+        </div>
+
+        {/* 小数位数配置 */}
+        <div>
+          <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '8px', color: '#374151' }}>
+            小数位数:
+          </label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <input
+              type="range"
+              min="0"
+              max="6"
+              value={config.decimalPlaces}
+              onChange={(e) => setConfig(prev => ({ ...prev, decimalPlaces: parseInt(e.target.value) }))}
+              style={{
+                flex: 1,
+                height: '6px',
+                cursor: 'pointer',
+                accentColor: '#3b82f6',
+              }}
+            />
+            <span style={{
+              minWidth: '32px',
+              padding: '4px 8px',
+              backgroundColor: '#f3f4f6',
+              borderRadius: '4px',
+              fontSize: '14px',
+              fontWeight: 500,
+              textAlign: 'center',
+              color: '#374151',
+            }}>
+              {config.decimalPlaces}
+            </span>
+          </div>
+          <div style={{ marginTop: '4px', fontSize: '12px', color: '#6b7280' }}>
+            预览: {(123.456789).toFixed(config.decimalPlaces)}
+          </div>
         </div>
 
       </div>

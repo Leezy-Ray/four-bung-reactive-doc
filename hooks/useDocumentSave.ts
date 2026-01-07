@@ -27,9 +27,10 @@ export function useDocumentSave({
 }: UseDocumentSaveOptions) {
   const savingRef = useRef(false); // 标记是否正在保存，防止重复保存
   const lastSavedContentRef = useRef<string | null>(null); // 记录上次保存的内容
-  const reloadNodesTimeoutRef = useRef<NodeJS.Timeout | null>(null); // 防抖定时器
+  const debounceSaveTimeoutRef = useRef<NodeJS.Timeout | null>(null); // 防抖保存定时器
   
   // 保存当前编辑的内容到数据库（静默保存，不显示通知）
+  // 注意：保存文档内容时不需要重新加载目录树，目录树只在目录操作（创建/删除/重命名节点）时重新加载
   const saveCurrentContentSilently = useCallback(async () => {
     if (selectedItem && editorRef.current) {
       // 如果正在保存，直接返回
@@ -84,36 +85,8 @@ export function useDocumentSave({
             // 更新上次保存的内容
             lastSavedContentRef.current = currentContentStr;
             
-            // 防抖重新加载 nodes（公共目录）和 nodes_user（我的文档）以同步更新
-            // 清除之前的定时器
-            if (reloadNodesTimeoutRef.current) {
-              clearTimeout(reloadNodesTimeoutRef.current);
-            }
-            
-            // 设置新的定时器，延迟 300ms 执行，避免频繁请求
-            reloadNodesTimeoutRef.current = setTimeout(async () => {
-              try {
-                const nodesResponse = await fetch('/api/nodes?tree=true&includeContent=false');
-                const nodesResult = await nodesResponse.json();
-                if (nodesResult.success) {
-                  // 使用 convertPublicToTocItems 确保 isPublic 属性正确设置
-                  const { convertPublicToTocItems } = await import('@/hooks/useEditorData');
-                  setTocItems(convertPublicToTocItems(nodesResult.data));
-                } else {
-                  console.warn('公共目录加载失败:', nodesResult.error);
-                }
-
-                const nodesUserResponse = await fetch('/api/nodes-user?tree=true');
-                const nodesUserResult = await nodesUserResponse.json();
-                if (nodesUserResult.success) {
-                  setUserItems(nodesUserResult.data || []);
-                } else {
-                  console.warn('私有目录加载失败:', nodesUserResult.error);
-                }
-              } catch (error) {
-                console.error('重新加载目录树时出错:', error);
-              }
-            }, 300);
+            // 注意：保存文档内容时不需要重新加载目录树
+            // 目录树只在目录操作（创建/删除/重命名节点）时重新加载
 
             return true;
           } else {
@@ -169,10 +142,10 @@ export function useDocumentSave({
   useEffect(() => {
     savingRef.current = false;
     lastSavedContentRef.current = null;
-    // 清除防抖定时器
-    if (reloadNodesTimeoutRef.current) {
-      clearTimeout(reloadNodesTimeoutRef.current);
-      reloadNodesTimeoutRef.current = null;
+    // 清除防抖保存定时器
+    if (debounceSaveTimeoutRef.current) {
+      clearTimeout(debounceSaveTimeoutRef.current);
+      debounceSaveTimeoutRef.current = null;
     }
   }, [selectedItem?.id]);
 
@@ -181,21 +154,48 @@ export function useDocumentSave({
     await saveCurrentContentSilently();
   }, [saveCurrentContentSilently]);
 
-  // 自动保存功能：每2秒保存一次（缩短间隔以确保内容及时保存）
+  // 防抖保存：用户停止编辑后延迟保存
+  // 当用户编辑时，重置计时器；用户停止编辑3-5秒后，自动保存
+  const debounceSave = useCallback(() => {
+    // 清除之前的定时器
+    if (debounceSaveTimeoutRef.current) {
+      clearTimeout(debounceSaveTimeoutRef.current);
+    }
+
+    // 设置新的定时器，延迟4秒保存（用户停止编辑后）
+    debounceSaveTimeoutRef.current = setTimeout(async () => {
+      await saveCurrentContentSilently();
+    }, 4000); // 4秒延迟，平衡用户体验和保存频率
+  }, [saveCurrentContentSilently]);
+
+  // 清理防抖保存定时器
   useEffect(() => {
-    if (!autoSaveEnabled || !selectedItem) {
+    return () => {
+      if (debounceSaveTimeoutRef.current) {
+        clearTimeout(debounceSaveTimeoutRef.current);
+        debounceSaveTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  // 定期保存功能：每10分钟保存一次（确保内容持久化，即使WebSocket服务器重启）
+  // 不依赖autoSaveEnabled，作为兜底机制
+  useEffect(() => {
+    if (!selectedItem) {
       return;
     }
 
     const intervalId = setInterval(async () => {
+      // 定期保存，确保内容持久化到数据库
+      // 即使WebSocket服务器重启，内容也不会丢失
       await saveCurrentContentSilently();
-    }, 2000); // 每2秒保存一次（从5秒缩短到2秒）
+    }, 10 * 60 * 1000); // 每10分钟保存一次
 
     return () => {
       clearInterval(intervalId);
     };
-  }, [autoSaveEnabled, selectedItem, saveCurrentContentSilently]);
+  }, [selectedItem, saveCurrentContentSilently]);
 
-  return { saveCurrentContent, saveCurrentContentSilently };
+  return { saveCurrentContent, saveCurrentContentSilently, debounceSave };
 }
 

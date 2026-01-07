@@ -34,7 +34,7 @@ export default function EditorLayout({
   const [selectedItem, setSelectedItem] = useState<TocItem | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState>(null);
   const editorRefFromProvider = useRef<RichTextEditorHandle | null>(null);
-  const [autoSaveEnabled, setAutoSaveEnabled] = useState(false);
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState(false); // 默认关闭自动保存，使用防抖保存策略
   const [loadError, setLoadError] = useState<{ message: string; status?: number } | null>(null);
 
   // 加载编辑器数据
@@ -44,7 +44,7 @@ export default function EditorLayout({
   const documentPermission = useDocumentPermission(selectedItem?.documentId);
 
   // 文档保存逻辑
-  const { saveCurrentContent, saveCurrentContentSilently } = useDocumentSave({
+  const { saveCurrentContent, saveCurrentContentSilently, debounceSave } = useDocumentSave({
     selectedItem,
     editorRef: editorRefFromProvider,
     setSelectedItem,
@@ -101,19 +101,26 @@ export default function EditorLayout({
 
       // 如果切换文档，需要先保存并断开旧的 WebSocket 连接
       if (selectedItem && selectedItem.id !== item.id && editorRefFromProvider.current) {
-        // 检查是否有 saveAndDisconnect 方法
-        if ('saveAndDisconnect' in editorRefFromProvider.current && 
-            typeof (editorRefFromProvider.current as any).saveAndDisconnect === 'function') {
-          // 保存并断开旧的 WebSocket 连接
-          await (editorRefFromProvider.current as any).saveAndDisconnect();
-        } else {
-          // 如果没有 saveAndDisconnect 方法，只保存内容
-          await saveCurrentContent();
+        try {
+          // 检查是否有 saveAndDisconnect 方法
+          if ('saveAndDisconnect' in editorRefFromProvider.current && 
+              typeof (editorRefFromProvider.current as any).saveAndDisconnect === 'function') {
+            // 保存并断开旧的 WebSocket 连接（等待保存完成）
+            await (editorRefFromProvider.current as any).saveAndDisconnect();
+          } else {
+            // 如果没有 saveAndDisconnect 方法，只保存内容
+            await saveCurrentContent();
+            // 等待保存完成
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+        } catch (error) {
+          console.error('切换文档时保存失败:', error);
+          // 即使保存失败，也继续切换文档，但记录错误
         }
       }
 
       // 等待一小段时间，确保旧的连接完全断开
-      await new Promise(resolve => setTimeout(resolve, 150));
+      await new Promise(resolve => setTimeout(resolve, 200));
 
       // 清除之前的加载错误
       setLoadError(null);
@@ -604,6 +611,7 @@ export default function EditorLayout({
                       documentId={selectedItem.documentId}
                       itemId={selectedItem.documentId ? undefined : selectedItem.id}
                       onSave={handleSave}
+                      onTextChange={debounceSave}
                       readonly={selectedItem.documentId ? documentPermission === 'view' : false}
                     >
                       <EditorRefSync

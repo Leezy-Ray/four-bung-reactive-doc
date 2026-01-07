@@ -7,6 +7,7 @@ import type { RichTextEditorHandle } from '@/components/RichTextEditor';
 interface EditorContextType {
   content?: ContentDelta | null;
   onSave?: (content: ContentDelta) => void | Promise<void>;
+  onTextChange?: () => void; // 文本变化回调，用于触发防抖保存
   editorRef?: MutableRefObject<RichTextEditorHandle | null>;
   documentPath?: string; // 文档路径，例如 "介绍/配置环境" 或 "高级配置"
   documentId?: number; // 文档ID，用于 YJS 协同编辑的房间名
@@ -20,6 +21,7 @@ export function EditorProvider({
   children,
   content,
   onSave,
+  onTextChange,
   documentPath,
   documentId,
   itemId,
@@ -28,6 +30,7 @@ export function EditorProvider({
   children: ReactNode;
   content?: ContentDelta | null;
   onSave?: (content: ContentDelta) => void;
+  onTextChange?: () => void;
   documentPath?: string;
   documentId?: number;
   itemId?: number;
@@ -36,7 +39,7 @@ export function EditorProvider({
   const editorRef = useRef<RichTextEditorHandle | null>(null);
   
   return (
-    <EditorContext.Provider value={{ content, onSave, editorRef, documentPath, documentId, itemId, readonly }}>
+    <EditorContext.Provider value={{ content, onSave, onTextChange, editorRef, documentPath, documentId, itemId, readonly }}>
       {children}
     </EditorContext.Provider>
   );

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import SearchableMetricSelect from './SearchableMetricSelect';
 
 interface ChartConfigDialogProps {
@@ -13,19 +14,9 @@ interface ChartConfigDialogProps {
    */
   onClose: () => void;
   /**
-   * 插入图表回调（单选模式）
+   * 插入图表回调（支持单选和多选）
    */
-  onInsert?: (config: {
-    metricId: number;
-    startYear: string;
-    endYear: string;
-    yAxisMin?: number;
-    yAxisMax?: number;
-  }) => void;
-  /**
-   * 插入多图表回调（多选模式）
-   */
-  onInsertMultiple?: (config: {
+  onInsertMultiple: (config: {
     metricIds: number[];
     startYear: string;
     endYear: string;
@@ -54,7 +45,6 @@ interface ChartConfigDialogProps {
 export default function ChartConfigDialog({
   open,
   onClose,
-  onInsert,
   onInsertMultiple,
   position,
   quillInstance,
@@ -62,7 +52,7 @@ export default function ChartConfigDialog({
 }: ChartConfigDialogProps) {
   const [metrics, setMetrics] = useState<Array<{ id: number; metric_name: string }>>([]);
   const [config, setConfig] = useState({
-    metricId: '' as string | string[],
+    metricId: [] as string[],
     startYear: '2021',
     endYear: '2025',
     yAxisMin: '',
@@ -70,7 +60,6 @@ export default function ChartConfigDialog({
   });
   const dialogRef = useRef<HTMLDivElement>(null);
   const [dialogPosition, setDialogPosition] = useState({ x: 0, y: 0 });
-  const [multipleMode, setMultipleMode] = useState(false);
 
   // 加载指标列表
   useEffect(() => {
@@ -80,25 +69,17 @@ export default function ChartConfigDialog({
         .then(result => {
           const data = result.data || result;
           setMetrics(data);
-          // 默认选择第一个指标（仅单选模式）
-          if (data.length > 0 && !config.metricId && !multipleMode) {
-            setConfig(prev => ({
-              ...prev,
-              metricId: data[0].id.toString(),
-            }));
-          }
         })
         .catch(err => console.error('Failed to fetch metrics:', err));
     } else {
       // 关闭时重置状态
       setConfig({
-        metricId: '',
+        metricId: [],
         startYear: '2021',
         endYear: '2025',
         yAxisMin: '',
         yAxisMax: '',
       });
-      setMultipleMode(false);
     }
   }, [open]);
 
@@ -175,43 +156,27 @@ export default function ChartConfigDialog({
   }, [open, onClose]);
 
   const handleInsert = () => {
-    if (multipleMode && Array.isArray(config.metricId) && config.metricId.length > 0) {
-      // 多选模式：插入 MultiColumnLayout
-      if (onInsertMultiple) {
-        const metricIds = config.metricId.map(id => parseInt(id));
-        onInsertMultiple({
-          metricIds,
-          startYear: config.startYear || '2021',
-          endYear: config.endYear || '2025',
-          yAxisMin: config.yAxisMin ? parseFloat(config.yAxisMin) : undefined,
-          yAxisMax: config.yAxisMax ? parseFloat(config.yAxisMax) : undefined,
-          columns: 3, // 默认3列
-        });
-        onClose();
-      }
-    } else if (!multipleMode && config.metricId && typeof config.metricId === 'string') {
-      // 单选模式：插入单个图表
-      if (onInsert) {
-        onInsert({
-          metricId: parseInt(config.metricId),
-          startYear: config.startYear || '2021',
-          endYear: config.endYear || '2025',
-          yAxisMin: config.yAxisMin ? parseFloat(config.yAxisMin) : undefined,
-          yAxisMax: config.yAxisMax ? parseFloat(config.yAxisMax) : undefined,
-        });
-        onClose();
-      }
+    if (Array.isArray(config.metricId) && config.metricId.length > 0) {
+      const metricIds = config.metricId.map(id => parseInt(id));
+      onInsertMultiple({
+        metricIds,
+        startYear: config.startYear || '2021',
+        endYear: config.endYear || '2025',
+        yAxisMin: config.yAxisMin ? parseFloat(config.yAxisMin) : undefined,
+        yAxisMax: config.yAxisMax ? parseFloat(config.yAxisMax) : undefined,
+        columns: 3, // 默认3列
+      });
+      onClose();
     }
   };
 
   // 检查是否可以插入
-  const canInsert = multipleMode
-    ? Array.isArray(config.metricId) && config.metricId.length > 0
-    : config.metricId && typeof config.metricId === 'string';
+  const canInsert = Array.isArray(config.metricId) && config.metricId.length > 0;
 
   if (!open) return null;
 
-  return (
+  // 使用 Portal 将 Dialog 渲染到 document.body，避免事件传递到 Quill
+  const dialogContent = (
     <div
       ref={dialogRef}
       style={{
@@ -234,38 +199,15 @@ export default function ChartConfigDialog({
       
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-            <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, color: '#374151' }}>
-              指标:
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                setMultipleMode(!multipleMode);
-                setConfig(prev => ({
-                  ...prev,
-                  metricId: multipleMode ? '' : [],
-                }));
-              }}
-              style={{
-                padding: '4px 8px',
-                fontSize: '12px',
-                backgroundColor: multipleMode ? '#3b82f6' : '#f3f4f6',
-                color: multipleMode ? 'white' : '#374151',
-                border: 'none',
-                borderRadius: '4px',
-                cursor: 'pointer',
-              }}
-            >
-              {multipleMode ? '多选模式' : '单选模式'}
-            </button>
-          </div>
+          <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '4px', color: '#374151' }}>
+            指标:
+          </label>
           <SearchableMetricSelect
             metrics={metrics}
             value={config.metricId}
-            onChange={(metricId) => setConfig(prev => ({ ...prev, metricId }))}
+            onChange={(metricId) => setConfig(prev => ({ ...prev, metricId: Array.isArray(metricId) ? metricId : [metricId] }))}
             placeholder="搜索指标..."
-            multiple={multipleMode}
+            multiple={true}
           />
         </div>
 
@@ -359,5 +301,11 @@ export default function ChartConfigDialog({
       </div>
     </div>
   );
+
+  // 使用 Portal 渲染到 document.body，完全脱离 Quill 的 DOM 树
+  if (typeof window !== 'undefined') {
+    return createPortal(dialogContent, document.body);
+  }
+  return dialogContent;
 }
 

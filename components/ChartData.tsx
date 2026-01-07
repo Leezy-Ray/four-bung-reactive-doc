@@ -64,8 +64,9 @@ function ChartDataComponent({
     containerRef: containerRef as React.RefObject<HTMLDivElement | null>,
   });
 
-  // 使用 resize 的 innerContainerRef，如果没有则使用 containerReady 的
-  const mergedInnerContainerRef = resize.innerContainerRef || innerContainerRef;
+  // 使用 containerReady 的 innerContainerRef（它总是被正确赋值），如果不存在才使用 resize 的
+  // 注意：resize.innerContainerRef 可能永远是 null，因为 useChartResize 中的 innerContainerRef 从未被使用
+  const mergedInnerContainerRef = innerContainerRef || resize.innerContainerRef;
 
   // 编辑功能
   const editing = useChartEditing({
@@ -210,14 +211,17 @@ function ChartDataComponent({
         <ChartConfigDialog
           open={showConfigDialog}
           onClose={() => setShowConfigDialog(false)}
-          onInsert={(configData) => {
-            config.saveConfig({
-              metricId: configData.metricId,
-              startYear: configData.startYear,
-              endYear: configData.endYear,
-              yAxisMin: configData.yAxisMin,
-              yAxisMax: configData.yAxisMax,
-            });
+          onInsertMultiple={(configData) => {
+            // 只使用第一个指标（因为这是单个图表的配置对话框）
+            if (configData.metricIds.length > 0) {
+              config.saveConfig({
+                metricId: configData.metricIds[0],
+                startYear: configData.startYear,
+                endYear: configData.endYear,
+                yAxisMin: configData.yAxisMin,
+                yAxisMax: configData.yAxisMax,
+              });
+            }
             setShowConfigDialog(false);
           }}
           centerMode={true}

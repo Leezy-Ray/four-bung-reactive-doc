@@ -461,6 +461,90 @@ export class MultiColumnBlot extends BlockEmbed {
             (quill as any).update('user');
           }
         },
+        onItemSwap: (sourceCellId: string, targetCellId: string) => {
+          // 交换两个单元格的内容
+          const newItems = [...value.items];
+          
+          // 解析 cellId 获取行列索引
+          const [sourceRowStr, sourceColStr] = sourceCellId.split('-');
+          const [targetRowStr, targetColStr] = targetCellId.split('-');
+          const sourceRow = parseInt(sourceRowStr, 10);
+          const sourceCol = parseInt(sourceColStr, 10);
+          const targetRow = parseInt(targetRowStr, 10);
+          const targetCol = parseInt(targetColStr, 10);
+          
+          // 查找源单元格和目标单元格的 item
+          const sourceItemIndex = newItems.findIndex(item => {
+            if ((item as any).cellId === sourceCellId) return true;
+            // 兼容旧格式
+            if (!(item as any).cellId && item.columnIndex === sourceCol) {
+              // 需要判断是否在同一行，这里简化处理
+              return true;
+            }
+            return false;
+          });
+          
+          const targetItemIndex = newItems.findIndex(item => {
+            if ((item as any).cellId === targetCellId) return true;
+            // 兼容旧格式
+            if (!(item as any).cellId && item.columnIndex === targetCol) {
+              return true;
+            }
+            return false;
+          });
+          
+          // 获取源和目标 item
+          const sourceItem = sourceItemIndex >= 0 ? newItems[sourceItemIndex] : null;
+          const targetItem = targetItemIndex >= 0 ? newItems[targetItemIndex] : null;
+          
+          if (sourceItem) {
+            // 更新源 item 的 cellId 和 columnIndex 为目标位置
+            const updatedSourceItem = {
+              ...sourceItem,
+              columnIndex: targetCol,
+              cellId: targetCellId,
+            };
+            
+            if (targetItemIndex >= 0) {
+              // 如果目标位置有内容，交换
+              const updatedTargetItem = {
+                ...targetItem,
+                columnIndex: sourceCol,
+                cellId: sourceCellId,
+              };
+              newItems[sourceItemIndex] = updatedTargetItem;
+              newItems[targetItemIndex] = updatedSourceItem;
+            } else {
+              // 如果目标位置为空，移动源 item 到目标位置
+              newItems[sourceItemIndex] = updatedSourceItem;
+            }
+          } else if (targetItem) {
+            // 如果源位置为空但目标位置有内容，移动目标 item 到源位置
+            const updatedTargetItem = {
+              ...targetItem,
+              columnIndex: sourceCol,
+              cellId: sourceCellId,
+            };
+            newItems[targetItemIndex] = updatedTargetItem;
+          }
+          
+          // 更新 value
+          const updatedValue: MultiColumnValue = {
+            ...value,
+            items: newItems,
+          };
+
+          // 更新 DOM 属性
+          domNode.setAttribute('data-items', JSON.stringify(updatedValue.items));
+
+          // 重新渲染
+          this.renderLayout();
+
+          // 通知 Quill 内容已更改
+          if (quill && typeof (quill as any).update === 'function') {
+            (quill as any).update('user');
+          }
+        },
         onRemove: editable ? () => {
           // 删除整个多列布局
           if (quill && domNode) {
