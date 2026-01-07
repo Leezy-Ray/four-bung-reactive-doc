@@ -8,6 +8,46 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
+# 清理 Docker 资源函数
+cleanup_docker() {
+    # 检查 Docker 是否可用
+    if ! command -v docker &> /dev/null; then
+        echo -e "${YELLOW}⚠️  Docker 未安装，跳过清理${NC}"
+        return 0
+    fi
+    
+    echo -e "${GREEN}🧹 清理 Docker 资源...${NC}"
+    
+    # 显示清理前的存储使用情况
+    echo -e "${YELLOW}清理前的存储使用情况:${NC}"
+    docker system df 2>/dev/null || echo "   Docker 未运行或无法访问"
+    
+    # 清理未使用的镜像（保留最近 24 小时内的，避免删除正在使用的镜像）
+    echo -e "${YELLOW}清理未使用的镜像（保留 24 小时内）...${NC}"
+    docker image prune -a -f --filter "until=24h" 2>/dev/null || {
+        echo -e "${YELLOW}  ⚠️  镜像清理失败，继续执行${NC}"
+    }
+    
+    # 清理已停止的容器
+    echo -e "${YELLOW}清理已停止的容器...${NC}"
+    docker container prune -f 2>/dev/null || {
+        echo -e "${YELLOW}  ⚠️  容器清理失败，继续执行${NC}"
+    }
+    
+    # 清理未使用的构建缓存和网络（不清理卷，避免删除数据）
+    echo -e "${YELLOW}清理构建缓存和未使用的资源...${NC}"
+    docker system prune -f 2>/dev/null || {
+        echo -e "${YELLOW}  ⚠️  系统清理失败，继续执行${NC}"
+    }
+    
+    # 显示清理后的存储使用情况
+    echo -e "${GREEN}清理后的存储使用情况:${NC}"
+    docker system df 2>/dev/null || echo "   Docker 未运行或无法访问"
+    
+    echo -e "${GREEN}✅ Docker 资源清理完成${NC}"
+    echo ""
+}
+
 echo -e "${GREEN}🚀 开始部署 Next.js 应用...${NC}"
 
 # 获取脚本所在目录
@@ -26,6 +66,9 @@ if [ -d ".git" ]; then
     echo -e "${YELLOW}📥 拉取最新代码...${NC}"
     git pull origin main || git pull origin master || echo "⚠️  Git pull 失败，继续使用当前代码"
 fi
+
+# 在构建前清理 Docker 资源（释放空间）
+cleanup_docker
 
 # 重新构建并启动
 echo -e "${GREEN}🔨 构建 Docker 镜像...${NC}"
@@ -54,6 +97,10 @@ fi
 # 检查服务状态
 echo -e "${GREEN}📊 检查服务状态...${NC}"
 docker-compose ps
+
+# 部署完成后再次清理（清理构建过程中产生的临时资源）
+echo ""
+cleanup_docker
 
 # 显示日志提示
 echo ""
